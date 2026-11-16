@@ -86,6 +86,7 @@ class RawMaterialReportDisplayController extends GetxController {
 
           inspectorSignatureBytes.value = await sigService.getSignatureBytesForUser(
             userId: isInspSession ? sessionUserId : null,
+            branchId: rep.branchId,
             userName: inspName,
             userPosition: 'مفتش الجودة / منفذ الفحص',
           );
@@ -115,6 +116,7 @@ class RawMaterialReportDisplayController extends GetxController {
                     (sessionUser != null && sessionUser.fullName.isNotEmpty && qsSignerName.contains(sessionUser.fullName)));
             qsSignatureBytes.value = await sigService.getSignatureBytesForUser(
               userId: isQsSession ? sessionUserId : null,
+              branchId: rep.branchId,
               userName: qsSignerName,
               userPosition: 'مشرف الجودة',
             );
@@ -122,8 +124,12 @@ class RawMaterialReportDisplayController extends GetxController {
             qsSignatureBytes.value = null;
           }
 
-          final bool isRejectorGm = (rep.gmDecisionBy != null && rep.gmDecisionBy == rep.rejectedBy) ||
-              (rep.rejectedBy != null && (rep.rejectedBy!.contains('مدير المصنع') || rep.rejectedBy!.contains('العمري')));
+          final bool isRejectorGm = ApprovalStatus.rejectedByFactoryManager(
+            rejectedBy: rep.rejectedBy,
+            gmDecisionBy: rep.gmDecisionBy,
+            qmApprovedBy: rep.qmApprovedBy,
+            status: rep.approvalStatus,
+          );
           final qmUser = rep.qmApprovedBy ?? (!isRejectorGm ? rep.rejectedBy : null) ?? (isClosed ? 'حمود يسر' : null);
           if (qmUser != null && qmUser.isNotEmpty) {
             final isQmSession = sessionUserId != null &&
@@ -132,6 +138,7 @@ class RawMaterialReportDisplayController extends GetxController {
                     (sessionUser != null && sessionUser.fullName.isNotEmpty && qmUser.contains(sessionUser.fullName)));
             qmSignatureBytes.value = await sigService.getSignatureBytesForUser(
               userId: isQmSession ? sessionUserId : null,
+              branchId: rep.branchId,
               userName: qmUser,
               userPosition: 'مدير الجودة',
             );
@@ -147,6 +154,7 @@ class RawMaterialReportDisplayController extends GetxController {
                     (sessionUser != null && sessionUser.fullName.isNotEmpty && gmUser.contains(sessionUser.fullName)));
             gmSignatureBytes.value = await sigService.getSignatureBytesForUser(
               userId: isGmSession ? sessionUserId : null,
+              branchId: rep.branchId,
               userName: gmUser,
               userPosition: 'مدير المصنع',
             );
@@ -166,14 +174,17 @@ class RawMaterialReportDisplayController extends GetxController {
               final isGmRejector = ApprovalStatus.rejectedByFactoryManager(
                 rejectedBy: rep.rejectedBy,
                 gmDecisionBy: rep.gmDecisionBy,
+                qmApprovedBy: rep.qmApprovedBy,
                 status: rejStatus,
               );
               final isQsRejector = ApprovalStatus.rejectedByQualitySupervisor(
                 rejectedBy: rep.rejectedBy,
                 qsApprovedBy: rep.labResponsibleName,
+                qmApprovedBy: rep.qmApprovedBy,
                 status: rejStatus,
               );
               rejectedSignatureBytes.value = await sigService.getSignatureBytesForUser(
+                branchId: rep.branchId,
                 userName: rejector,
                 userPosition: isGmRejector
                     ? 'مدير المصنع'
@@ -236,6 +247,14 @@ class RawMaterialReportDisplayController extends GetxController {
           );
         } catch (e) {
           debugPrint('API update raw material approval QS error: $e');
+          Get.snackbar(
+            'تعذر تنفيذ الإجراء من الخادم',
+            e.toString().replaceFirst('Exception: ', ''),
+            backgroundColor: Colors.red.shade700,
+            colorText: Colors.white,
+            snackPosition: SnackPosition.TOP,
+          );
+          return;
         }
       }
 
@@ -616,6 +635,14 @@ class RawMaterialReportDisplayController extends GetxController {
           );
         } catch (e) {
           debugPrint('API update raw material QM corrective approve error: $e');
+          Get.snackbar(
+            'تعذر تنفيذ الإجراء من الخادم',
+            e.toString().replaceFirst('Exception: ', ''),
+            backgroundColor: Colors.red.shade700,
+            colorText: Colors.white,
+            snackPosition: SnackPosition.TOP,
+          );
+          return;
         }
       }
 
@@ -683,6 +710,14 @@ class RawMaterialReportDisplayController extends GetxController {
           );
         } catch (e) {
           debugPrint('API update raw material QM corrective reject error: $e');
+          Get.snackbar(
+            'تعذر تنفيذ الإجراء من الخادم',
+            e.toString().replaceFirst('Exception: ', ''),
+            backgroundColor: Colors.red.shade700,
+            colorText: Colors.white,
+            snackPosition: SnackPosition.TOP,
+          );
+          return;
         }
       }
 
@@ -761,6 +796,14 @@ class RawMaterialReportDisplayController extends GetxController {
           );
         } catch (e) {
           debugPrint('API update raw material GM corrective approve error: $e');
+          Get.snackbar(
+            'تعذر تنفيذ الإجراء من الخادم',
+            e.toString().replaceFirst('Exception: ', ''),
+            backgroundColor: Colors.red.shade700,
+            colorText: Colors.white,
+            snackPosition: SnackPosition.TOP,
+          );
+          return;
         }
       }
 
@@ -830,6 +873,14 @@ class RawMaterialReportDisplayController extends GetxController {
           );
         } catch (e) {
           debugPrint('API update raw material GM corrective reject error: $e');
+          Get.snackbar(
+            'تعذر تنفيذ الإجراء من الخادم',
+            e.toString().replaceFirst('Exception: ', ''),
+            backgroundColor: Colors.red.shade700,
+            colorText: Colors.white,
+            snackPosition: SnackPosition.TOP,
+          );
+          return;
         }
       }
 
@@ -892,6 +943,14 @@ class RawMaterialReportDisplayController extends GetxController {
           );
         } catch (e) {
           debugPrint('API raw materials submitCorrectiveAction error: $e');
+          Get.snackbar(
+            'تعذر تنفيذ الإجراء من الخادم',
+            e.toString().replaceFirst('Exception: ', ''),
+            backgroundColor: Colors.red.shade700,
+            colorText: Colors.white,
+            snackPosition: SnackPosition.TOP,
+          );
+          return;
         }
       }
 

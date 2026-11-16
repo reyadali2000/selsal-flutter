@@ -486,7 +486,7 @@ class HygieneReportController extends GetxController {
             'shiftId': selectedShiftId.value,
             'shiftName': selectedShiftName.value,
             'employeeCount': employees.length,
-            'approvalStatus': isDraft ? 'Draft' : 'Pending_QM',
+            'approvalStatus': isDraft ? 'Draft' : 'Pending_QS',
             'details': detailsList,
           });
         } catch (e) {
@@ -512,7 +512,7 @@ class HygieneReportController extends GetxController {
         criteria: criteria,
         complianceMatrix: complianceMatrix,
         correctiveActions: correctiveActions,
-        approvalStatus: isDraft ? 'Draft' : 'Pending_QM',
+        approvalStatus: isDraft ? 'Draft' : 'Pending_QS',
       );
       if (savedReportId == null || savedReportId <= 0) {
         savedReportId = localSavedId;
@@ -541,10 +541,10 @@ class HygieneReportController extends GetxController {
               : 'أخصائي الجودة';
           await NotificationService.to.sendNotification(
             title: 'تقرير فحص نظافة شخصية جديد',
-            body: 'قام $creatorName برفع تقرير فحص نظافة شخصية جديد (#$savedReportId) وهو بانتظار اعتماد مدير الجودة.',
+            body: 'قام $creatorName برفع تقرير فحص نظافة شخصية جديد (#$savedReportId) وهو بانتظار اعتماد مشرف الجودة.',
             reportId: savedReportId,
             reportCategory: 'Hygiene',
-            targetRole: 'QualityManager',
+            targetRole: 'QualitySupervisor',
           );
         } catch (notifErr) {
           debugPrint('Notification dispatch error: $notifErr');
@@ -553,7 +553,7 @@ class HygieneReportController extends GetxController {
 
       Get.snackbar(
         'نجاح',
-        'تم حفظ التقرير ورفعه لمدير الجودة للاعتماد',
+        'تم حفظ التقرير ورفعه لمشرف الجودة للاعتماد',
         backgroundColor: Colors.green.shade100,
         colorText: Colors.green.shade900,
       );

@@ -27,6 +27,9 @@ class RawWaterReportDisplayController extends GetxController {
   var shiftName = ''.obs;
 
   var inspectorSignatureBytes = Rx<Uint8List?>(null);
+  var qsApprovedBy = Rx<String?>(null);
+  var qsApprovedAt = Rx<DateTime?>(null);
+  var qsSignatureBytes = Rx<Uint8List?>(null);
   var qmSignatureBytes = Rx<Uint8List?>(null);
   var gmSignatureBytes = Rx<Uint8List?>(null);
   var rejectedSignatureBytes = Rx<Uint8List?>(null);
@@ -66,6 +69,24 @@ class RawWaterReportDisplayController extends GetxController {
                         ? Map<String, dynamic>.from(apiLog['Log'])
                         : apiLog);
             currentLog.value = WaterQualityLog.fromMap(logData);
+            final rawApprovalsList = (apiLog['approvals'] ?? apiLog['Approvals']) as List?;
+            if (rawApprovalsList != null) {
+              for (final item in rawApprovalsList) {
+                if (item is Map) {
+                  final stepName = (item['step_name'] ?? item['stepName'])?.toString() ?? '';
+                  final newStatus = (item['new_status'] ?? item['newStatus'])?.toString() ?? '';
+                  final action = (item['action'] ?? item['Action'])?.toString() ?? '';
+                  if (stepName.contains('مشرف الجودة') || (newStatus == 'Pending_QM' && action == 'Approved')) {
+                    final actedName = (item['acted_by_name'] ?? item['actedByName'] ?? item['acted_by'] ?? item['actedBy'])?.toString();
+                    if (actedName != null && actedName.isNotEmpty) {
+                      qsApprovedBy.value = actedName;
+                      final actedAtStr = (item['acted_at'] ?? item['actedAt'])?.toString();
+                      if (actedAtStr != null) qsApprovedAt.value = DateTime.tryParse(actedAtStr);
+                    }
+                  }
+                }
+              }
+            }
             final resultsList =
                 apiLog['results'] ?? apiLog['Results'] ?? logData['results'];
             if (resultsList is List) {
@@ -192,6 +213,22 @@ class RawWaterReportDisplayController extends GetxController {
       final effectiveGm =
           log.gmApprovedBy ?? (isClosed ? log.gmDecisionBy : null);
 
+      final effectiveQs = qsApprovedBy.value;
+      if (effectiveQs != null && effectiveQs.isNotEmpty) {
+        final isQsSession = sessionUserId != null &&
+            (effectiveQs == session?.formattedSignerName ||
+                effectiveQs == session?.currentUserName.value ||
+                (sessionUser != null && sessionUser.fullName.isNotEmpty && effectiveQs.contains(sessionUser.fullName)));
+        qsSignatureBytes.value = await sigService.getSignatureBytesForUser(
+          userId: isQsSession ? sessionUserId : null,
+          branchId: log.branchId,
+          userName: effectiveQs,
+          userPosition: 'مشرف الجودة',
+        );
+      } else {
+        qsSignatureBytes.value = null;
+      }
+
       if (effectiveQm != null && effectiveQm.isNotEmpty) {
         final isQmSession = sessionUserId != null &&
             (effectiveQm == session?.formattedSignerName ||
@@ -199,6 +236,7 @@ class RawWaterReportDisplayController extends GetxController {
                 (sessionUser != null && sessionUser.fullName.isNotEmpty && effectiveQm.contains(sessionUser.fullName)));
         qmSignatureBytes.value = await sigService.getSignatureBytesForUser(
           userId: isQmSession ? sessionUserId : null,
+          branchId: log.branchId,
           userName: effectiveQm,
           userPosition: 'مدير الجودة',
         );
@@ -213,6 +251,7 @@ class RawWaterReportDisplayController extends GetxController {
                 (sessionUser != null && sessionUser.fullName.isNotEmpty && effectiveGm.contains(sessionUser.fullName)));
         gmSignatureBytes.value = await sigService.getSignatureBytesForUser(
           userId: isGmSession ? sessionUserId : null,
+          branchId: log.branchId,
           userName: effectiveGm,
           userPosition: 'مدير المصنع',
         );
@@ -232,10 +271,12 @@ class RawWaterReportDisplayController extends GetxController {
           final isGmRejector = ApprovalStatus.rejectedByFactoryManager(
             rejectedBy: log.rejectedBy,
             gmDecisionBy: log.gmDecisionBy,
+            qmApprovedBy: log.qmApprovedBy,
             status: rejStatus,
           );
           rejectedSignatureBytes.value = await sigService
               .getSignatureBytesForUser(
+                branchId: log.branchId,
                 userName: rejector,
                 userPosition: isGmRejector ? 'مدير المصنع' : 'مدير الجودة',
               );
@@ -253,6 +294,7 @@ class RawWaterReportDisplayController extends GetxController {
       if (microEnterer != null && microEnterer.isNotEmpty) {
         microEntererSignatureBytes.value = await sigService
             .getSignatureBytesForUser(
+              branchId: log.branchId,
               userName: microEnterer,
               userPosition: 'منفذ الفحص / أخصائي جودة',
             );
@@ -262,6 +304,7 @@ class RawWaterReportDisplayController extends GetxController {
 
       if (microQm != null && microQm.isNotEmpty) {
         microQmSignatureBytes.value = await sigService.getSignatureBytesForUser(
+          branchId: log.branchId,
           userName: microQm,
           userPosition: 'مدير الجودة',
         );
@@ -271,6 +314,7 @@ class RawWaterReportDisplayController extends GetxController {
 
       if (microGm != null && microGm.isNotEmpty) {
         microGmSignatureBytes.value = await sigService.getSignatureBytesForUser(
+          branchId: log.branchId,
           userName: microGm,
           userPosition: 'مدير المصنع',
         );
@@ -280,6 +324,126 @@ class RawWaterReportDisplayController extends GetxController {
     } catch (_) {}
 
     isLoading.value = false;
+  }
+
+  Future<void> approveByQualitySupervisor() async {
+    final session = UserSessionService.to;
+    if (!session.canApproveQSupervisor) {
+      Get.snackbar(
+        'غير مصرح',
+        'لا تملك صلاحية اعتماد مشرف الجودة في حسابك الحالي',
+        backgroundColor: Colors.red.shade700,
+        colorText: Colors.white,
+      );
+      return;
+    }
+    if (!session.canApproveBranchData(log.branchId)) {
+      Get.snackbar(
+        'غير مصرح',
+        'لا يمكنك اعتماد أو رفض تقارير فرع آخر غير مسند إليك',
+        backgroundColor: Colors.red.shade700,
+        colorText: Colors.white,
+      );
+      return;
+    }
+    if (!ApprovalStatus.canTransition(log.approvalStatus, 'Pending_QM')) {
+      Get.snackbar(
+        'تنبيه',
+        'لا يمكن اعتماد التقرير في حالته الحالية (${ApprovalStatus.label(log.approvalStatus)})',
+        backgroundColor: Colors.orange.shade800,
+        colorText: Colors.white,
+      );
+      return;
+    }
+
+    final qsName =
+        session.currentUserName.value.isNotEmpty
+            ? session.currentUserName.value
+            : 'مشرف الجودة';
+    final qsFull = '$qsName (مشرف الجودة)';
+
+    try {
+      isLoading.value = true;
+      if (Get.isRegistered<WaterQualityApiService>()) {
+        try {
+          final res = await WaterQualityApiService.to.updateStatusWithResponse(
+            log.id!,
+            'Pending_QM',
+            approvedBy: qsFull,
+          );
+          if (!res.isSuccess) {
+            Get.snackbar(
+              'تعذر الاعتماد من الخادم',
+              res.message.isNotEmpty
+                  ? res.message
+                  : 'رفض الخادم اعتماد التقرير، يرجى المحاولة لاحقاً',
+              backgroundColor: Colors.redAccent,
+              colorText: Colors.white,
+            );
+            return;
+          }
+        } catch (e) {
+          debugPrint('API raw water QS updateStatus error: $e');
+          Get.snackbar(
+            'خطأ في الاتصال',
+            'تعذر الاتصال بالخادم: $e',
+            backgroundColor: Colors.redAccent,
+            colorText: Colors.white,
+          );
+          return;
+        }
+      }
+
+      qsApprovedBy.value = qsFull;
+      qsApprovedAt.value = DateTime.now();
+
+      await DatabaseHelper.instance.updateWaterQualityLogApproval(
+        logId: log.id!,
+        approvalStatus: 'Pending_QM',
+      );
+
+      if (Get.isRegistered<NotificationService>()) {
+        await NotificationService.to.sendNotification(
+          title: 'تقرير مياه خام بانتظار اعتماد مدير الجودة',
+          body:
+              'تم اعتماد التقرير رقم (${log.batchNumber}) من مشرف الجودة ($qsName) وبانتظار اعتماد مدير الجودة.',
+          reportId: log.id,
+          reportCategory: 'Raw Water',
+          targetRole: 'QualityManager',
+          branchId: log.branchId,
+        );
+        await NotificationService.to.sendNotification(
+          title: 'تم اعتماد تقرير فحص المياه الخام من مشرف الجودة ✓',
+          body:
+              'اعتمد مشرف الجودة ($qsName) تقرير المياه الخام رقم (${log.batchNumber}) وتم إرساله لمدير الجودة.',
+          reportId: log.id,
+          reportCategory: 'Raw Water',
+          targetRole: 'QualitySpecialist',
+          branchId: log.branchId,
+        );
+      }
+
+      await _loadReportData();
+
+      Get.snackbar(
+        'تم الاعتماد بنجاح',
+        'تم اعتماد التقرير من قِبل مشرف الجودة وإرساله لمدير الجودة للاعتماد النهائي',
+        backgroundColor: Colors.green.shade700,
+        colorText: Colors.white,
+        snackPosition: SnackPosition.TOP,
+        margin: const EdgeInsets.all(16),
+        duration: const Duration(seconds: 3),
+      );
+    } catch (e) {
+      Get.snackbar(
+        'خطأ',
+        'فشل اعتماد التقرير: $e',
+        backgroundColor: Colors.redAccent,
+        colorText: Colors.white,
+      );
+    } finally {
+      isLoading.value = false;
+    }
   }
 
   Future<void> approveByQualityManager() async {
@@ -302,7 +466,9 @@ class RawWaterReportDisplayController extends GetxController {
       );
       return;
     }
-    if (!ApprovalStatus.canTransition(log.approvalStatus, 'Pending_GM')) {
+    final expectedNext =
+        log.microResultsPending ? 'Awaiting_Micro_Results' : 'Approved';
+    if (!ApprovalStatus.canTransition(log.approvalStatus, expectedNext)) {
       Get.snackbar(
         'تنبيه',
         'لا يمكن اعتماد التقرير في حالته الحالية (${ApprovalStatus.label(log.approvalStatus)})',
@@ -320,11 +486,78 @@ class RawWaterReportDisplayController extends GetxController {
 
     try {
       isLoading.value = true;
+
+      if (log.microResultsPending) {
+        if (Get.isRegistered<WaterQualityApiService>()) {
+          try {
+            final res = await WaterQualityApiService.to.updateStatusWithResponse(
+              log.id!,
+              'Awaiting_Micro_Results',
+              approvedBy: qmName,
+            );
+            if (!res.isSuccess) {
+              Get.snackbar(
+                'تعذر الاعتماد من الخادم',
+                res.message.isNotEmpty
+                    ? res.message
+                    : 'رفض الخادم الاعتماد المبدئي، يرجى المحاولة لاحقاً',
+                backgroundColor: Colors.redAccent,
+                colorText: Colors.white,
+              );
+              return;
+            }
+          } catch (e) {
+            debugPrint('API raw water QM updateStatus error: $e');
+            Get.snackbar(
+              'خطأ في الاتصال',
+              'تعذر الاتصال بالخادم: $e',
+              backgroundColor: Colors.redAccent,
+              colorText: Colors.white,
+            );
+            return;
+          }
+        }
+
+        await DatabaseHelper.instance.updateWaterQualityLogApproval(
+          logId: log.id!,
+          approvalStatus: 'Awaiting_Micro_Results',
+          qmApprovedBy: qmName,
+          qmApprovedAt: now,
+          stage1QmApprovedBy: qmName,
+          stage1QmApprovedAt: now,
+        );
+
+        if (Get.isRegistered<NotificationService>()) {
+          await NotificationService.to.sendNotification(
+            title: 'اعتماد مبدئي لتقرير فحص المياه الخام',
+            body:
+                'اعتمد مدير الجودة ($qmName) التقرير رقم (${log.batchNumber}) مبدئياً. بانتظار إدخال نتائج الفحص الميكروبيولوجي للاعتماد النهائي.',
+            reportId: log.id,
+            reportCategory: 'Raw Water',
+            targetRole: 'QualitySpecialist',
+            branchId: log.branchId,
+          );
+        }
+
+        await _loadReportData();
+
+        Get.snackbar(
+          'تم الاعتماد المبدئي',
+          'اعتُمد التقرير مبدئياً وبانتظار إدخال نتائج الفحص الميكروبيولوجي لاستكمال الاعتماد النهائي',
+          backgroundColor: Colors.teal.shade700,
+          colorText: Colors.white,
+          snackPosition: SnackPosition.TOP,
+          margin: const EdgeInsets.all(16),
+          duration: const Duration(seconds: 3),
+        );
+        return;
+      }
+
       if (Get.isRegistered<WaterQualityApiService>()) {
         try {
           final res = await WaterQualityApiService.to.updateStatusWithResponse(
             log.id!,
-            'Pending_GM',
+            'Approved',
             approvedBy: qmName,
           );
           if (!res.isSuccess) {
@@ -332,7 +565,7 @@ class RawWaterReportDisplayController extends GetxController {
               'تعذر الاعتماد من الخادم',
               res.message.isNotEmpty
                   ? res.message
-                  : 'رفض الخادم اعتماد التقرير، يرجى المحاولة لاحقاً',
+                  : 'رفض الخادم الاعتماد النهائي، يرجى المحاولة لاحقاً',
               backgroundColor: Colors.redAccent,
               colorText: Colors.white,
             );
@@ -352,28 +585,28 @@ class RawWaterReportDisplayController extends GetxController {
 
       await DatabaseHelper.instance.updateWaterQualityLogApproval(
         logId: log.id!,
-        approvalStatus: 'Pending_GM',
+        approvalStatus: 'Approved',
         qmApprovedBy: qmName,
         qmApprovedAt: now,
       );
 
       if (Get.isRegistered<NotificationService>()) {
         await NotificationService.to.sendNotification(
-          title: 'تقرير مياه خام بانتظار اعتماد مدير المصنع',
+          title: 'تم الاعتماد النهائي لتقرير فحص المياه الخام ✓',
           body:
-              'تم اعتماد التقرير رقم (${log.batchNumber}) من مدير الجودة ($qmName) وبانتظار اعتمادك النهائي.',
-          reportId: log.id,
-          reportCategory: 'Raw Water',
-          targetRole: 'FactoryManager',
-          branchId: log.branchId,
-        );
-        await NotificationService.to.sendNotification(
-          title: 'تم اعتماد تقرير فحص المياه الخام من مدير الجودة ✓',
-          body:
-              'اعتمد مدير الجودة ($qmName) تقرير المياه الخام رقم (${log.batchNumber}) وتم إرساله لمدير المصنع للاعتماد النهائي.',
+              'اعتمد مدير الجودة ($qmName) تقرير المياه الخام رقم (${log.batchNumber}) اعتماداً نهائياً.',
           reportId: log.id,
           reportCategory: 'Raw Water',
           targetRole: 'QualitySpecialist',
+          branchId: log.branchId,
+        );
+        await NotificationService.to.sendNotification(
+          title: 'تم الاعتماد النهائي لتقرير فحص المياه الخام ✓',
+          body:
+              'اعتمد مدير الجودة ($qmName) تقرير المياه الخام رقم (${log.batchNumber}) اعتماداً نهائياً.',
+          reportId: log.id,
+          reportCategory: 'Raw Water',
+          targetRole: 'QualitySupervisor',
           branchId: log.branchId,
         );
       }
@@ -381,8 +614,8 @@ class RawWaterReportDisplayController extends GetxController {
       await _loadReportData();
 
       Get.snackbar(
-        'تم الاعتماد بنجاح',
-        'تم اعتماد التقرير من قِبل مدير الجودة وإرساله لمدير المصنع للاعتماد النهائي',
+        'تم الاعتماد النهائي بنجاح',
+        'تم اعتماد التقرير نهائياً من قِبل مدير الجودة',
         backgroundColor: Colors.green.shade700,
         colorText: Colors.white,
         snackPosition: SnackPosition.TOP,
@@ -633,13 +866,16 @@ class RawWaterReportDisplayController extends GetxController {
             microResults.map((r) => r.toMap()).toList(),
             enteredBy: enteredBy,
           );
-          await WaterQualityApiService.to.updateStatus(
-            log.id!,
-            'Pending_Micro_QM',
-            approvedBy: enteredBy,
-          );
         } catch (e) {
           debugPrint('API raw water saveMicroResults error: $e');
+          Get.snackbar(
+            'تعذر تنفيذ الإجراء من الخادم',
+            e.toString().replaceFirst('Exception: ', ''),
+            backgroundColor: Colors.red.shade700,
+            colorText: Colors.white,
+            snackPosition: SnackPosition.TOP,
+          );
+          return;
         }
       }
 
@@ -725,38 +961,46 @@ class RawWaterReportDisplayController extends GetxController {
         try {
           await WaterQualityApiService.to.updateStatus(
             log.id!,
-            'Pending_Micro_GM',
+            'Approved',
             approvedBy: qmName,
           );
         } catch (e) {
           debugPrint('API raw water micro QM error: $e');
+          Get.snackbar(
+            'تعذر تنفيذ الإجراء من الخادم',
+            e.toString().replaceFirst('Exception: ', ''),
+            backgroundColor: Colors.red.shade700,
+            colorText: Colors.white,
+            snackPosition: SnackPosition.TOP,
+          );
+          return;
         }
       }
 
       await DatabaseHelper.instance.updateWaterQualityLogApproval(
         logId: log.id!,
-        approvalStatus: 'Pending_Micro_GM',
+        approvalStatus: 'Approved',
         microQmApprovedBy: qmName,
         microQmApprovedAt: DateTime.now(),
       );
 
       if (Get.isRegistered<NotificationService>()) {
         await NotificationService.to.sendNotification(
-          title: 'نتائج الفحص الميكروبيولوجي بانتظار الاعتماد النهائي',
+          title: 'تم الاعتماد النهائي لنتائج الفحص الميكروبيولوجي ✓',
           body:
-              'اعتمد مدير الجودة ($qmName) نتائج الفحص الميكروبيولوجي للتقرير رقم (${log.batchNumber}) وبانتظار اعتمادك النهائي.',
-          reportId: log.id,
-          reportCategory: 'Raw Water',
-          targetRole: 'FactoryManager',
-          branchId: log.branchId,
-        );
-        await NotificationService.to.sendNotification(
-          title: 'تم اعتماد نتائج الفحص الميكروبيولوجي من مدير الجودة ✓',
-          body:
-              'اعتمد مدير الجودة ($qmName) نتائج الفحص الميكروبيولوجي للتقرير رقم (${log.batchNumber}) وتم إرسالها للاعتماد النهائي.',
+              'اعتمد مدير الجودة ($qmName) نتائج الفحص الميكروبيولوجي للتقرير رقم (${log.batchNumber}) اعتماداً نهائياً.',
           reportId: log.id,
           reportCategory: 'Raw Water',
           targetRole: 'QualitySpecialist',
+          branchId: log.branchId,
+        );
+        await NotificationService.to.sendNotification(
+          title: 'تم الاعتماد النهائي لنتائج الفحص الميكروبيولوجي ✓',
+          body:
+              'اعتمد مدير الجودة ($qmName) نتائج الفحص الميكروبيولوجي للتقرير رقم (${log.batchNumber}) اعتماداً نهائياً.',
+          reportId: log.id,
+          reportCategory: 'Raw Water',
+          targetRole: 'QualitySupervisor',
           branchId: log.branchId,
         );
       }
@@ -764,8 +1008,8 @@ class RawWaterReportDisplayController extends GetxController {
       await _loadReportData();
 
       Get.snackbar(
-        'تم الاعتماد بنجاح',
-        'تم اعتماد نتائج الفحص الميكروبيولوجي من مدير الجودة وتحويلها لمدير المصنع للاعتماد النهائي',
+        'تم الاعتماد النهائي بنجاح',
+        'تم اعتماد نتائج الفحص الميكروبيولوجي نهائياً من مدير الجودة',
         backgroundColor: Colors.green.shade700,
         colorText: Colors.white,
         snackPosition: SnackPosition.TOP,
@@ -823,6 +1067,14 @@ class RawWaterReportDisplayController extends GetxController {
           );
         } catch (e) {
           debugPrint('API raw water micro GM error: $e');
+          Get.snackbar(
+            'تعذر تنفيذ الإجراء من الخادم',
+            e.toString().replaceFirst('Exception: ', ''),
+            backgroundColor: Colors.red.shade700,
+            colorText: Colors.white,
+            snackPosition: SnackPosition.TOP,
+          );
+          return;
         }
       }
 
@@ -935,6 +1187,14 @@ class RawWaterReportDisplayController extends GetxController {
           );
         } catch (e) {
           debugPrint('API raw water rejectMicroReport error: $e');
+          Get.snackbar(
+            'تعذر تنفيذ الإجراء من الخادم',
+            e.toString().replaceFirst('Exception: ', ''),
+            backgroundColor: Colors.red.shade700,
+            colorText: Colors.white,
+            snackPosition: SnackPosition.TOP,
+          );
+          return;
         }
       }
 
@@ -1187,31 +1447,44 @@ class RawWaterReportDisplayController extends GetxController {
         try {
           await WaterQualityApiService.to.updateStatus(
             log.id!,
-            'Pending_GM_Decision',
+            'Closed',
             approvedBy: qmFull,
+            gmDecision: 'Approved',
+            gmDecisionBy: qmFull,
             gmDecisionNotes: notes,
           );
         } catch (e) {
           debugPrint('API raw water qmApproveCorrectiveAction error: $e');
+          Get.snackbar(
+            'تعذر تنفيذ الإجراء من الخادم',
+            e.toString().replaceFirst('Exception: ', ''),
+            backgroundColor: Colors.red.shade700,
+            colorText: Colors.white,
+            snackPosition: SnackPosition.TOP,
+          );
+          return;
         }
       }
 
       await DatabaseHelper.instance.updateWaterQualityLogApproval(
         logId: log.id!,
-        approvalStatus: 'Pending_GM_Decision',
-        qmApprovedBy: qmName,
+        approvalStatus: 'Closed',
+        qmApprovedBy: qmFull,
         qmApprovedAt: now,
+        gmDecision: 'Approved',
+        gmDecisionBy: qmFull,
+        gmDecisionAt: now,
         gmDecisionNotes: notes,
       );
 
       if (Get.isRegistered<NotificationService>()) {
         await NotificationService.to.sendNotification(
-          title: 'إجراء تصحيحي معتمد من الجودة وبانتظار قرار مدير المصنع',
+          title: 'تم اعتماد الإجراء التصحيحي وإغلاق التقرير ✓',
           body:
-              'اعتمد $qmFull الإجراء التصحيحي للتقرير رقم (${log.batchNumber}) وتم رفعه لمدير المصنع للقرار النهائي.',
+              'اعتمد $qmFull الإجراء التصحيحي للتقرير رقم (${log.batchNumber}) وتم إغلاقه نهائياً.',
           reportId: log.id,
           reportCategory: 'Raw Water',
-          targetRole: 'FactoryManager',
+          targetRole: 'QualitySpecialist',
           branchId: log.branchId,
         );
       }
@@ -1219,8 +1492,8 @@ class RawWaterReportDisplayController extends GetxController {
       await _loadReportData();
 
       Get.snackbar(
-        'تم اعتماد مدير الجودة للإجراء التصحيحي',
-        'تم رفع الإجراء التصحيحي إلى مدير المصنع لاتخاذ القرار النهائي',
+        'تم اعتماد الإجراء التصحيحي وإغلاق التقرير',
+        'تم اعتماد الإجراء التصحيحي من مدير الجودة وإغلاق التقرير نهائياً',
         backgroundColor: Colors.teal.shade700,
         colorText: Colors.white,
         snackPosition: SnackPosition.TOP,
@@ -1288,6 +1561,14 @@ class RawWaterReportDisplayController extends GetxController {
           );
         } catch (e) {
           debugPrint('API raw water qmRejectCorrectiveAction error: $e');
+          Get.snackbar(
+            'تعذر تنفيذ الإجراء من الخادم',
+            e.toString().replaceFirst('Exception: ', ''),
+            backgroundColor: Colors.red.shade700,
+            colorText: Colors.white,
+            snackPosition: SnackPosition.TOP,
+          );
+          return;
         }
       }
 
@@ -1398,6 +1679,14 @@ class RawWaterReportDisplayController extends GetxController {
           );
         } catch (e) {
           debugPrint('API raw water gmRejectCorrectiveAction error: $e');
+          Get.snackbar(
+            'تعذر تنفيذ الإجراء من الخادم',
+            e.toString().replaceFirst('Exception: ', ''),
+            backgroundColor: Colors.red.shade700,
+            colorText: Colors.white,
+            snackPosition: SnackPosition.TOP,
+          );
+          return;
         }
       }
 
@@ -1494,6 +1783,14 @@ class RawWaterReportDisplayController extends GetxController {
           );
         } catch (e) {
           debugPrint('API raw water gmApproveCorrectiveAction error: $e');
+          Get.snackbar(
+            'تعذر تنفيذ الإجراء من الخادم',
+            e.toString().replaceFirst('Exception: ', ''),
+            backgroundColor: Colors.red.shade700,
+            colorText: Colors.white,
+            snackPosition: SnackPosition.TOP,
+          );
+          return;
         }
       }
 
@@ -1583,6 +1880,14 @@ class RawWaterReportDisplayController extends GetxController {
           );
         } catch (e) {
           debugPrint('API raw water submitCorrectiveAction error: $e');
+          Get.snackbar(
+            'تعذر تنفيذ الإجراء من الخادم',
+            e.toString().replaceFirst('Exception: ', ''),
+            backgroundColor: Colors.red.shade700,
+            colorText: Colors.white,
+            snackPosition: SnackPosition.TOP,
+          );
+          return;
         }
       }
 
@@ -1634,7 +1939,10 @@ class RawWaterReportDisplayController extends GetxController {
       parameters: parameters,
       standards: standards,
       shiftName: shiftName.value,
+      qsApprovedBy: qsApprovedBy.value,
+      qsApprovedAt: qsApprovedAt.value,
       inspectorSignatureBytes: inspectorSignatureBytes.value,
+      qsSignatureBytes: qsSignatureBytes.value,
       qmSignatureBytes: qmSignatureBytes.value,
       gmSignatureBytes: gmSignatureBytes.value,
       microEntererSignatureBytes: microEntererSignatureBytes.value,

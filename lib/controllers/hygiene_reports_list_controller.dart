@@ -81,7 +81,7 @@ class HygieneReportsListController extends GetxController {
       final createdAt = dateRaw != null ? (DateTime.tryParse(dateRaw) ?? DateTime.now()) : DateTime.now();
       final empCount = report['employee_count'] ?? report['employeeCount'] ?? 0;
       final supervisor = report['supervisor_name'] ?? report['supervisorName'] ?? 'مفتش الجودة';
-      final status = report['approval_status'] ?? report['approvalStatus'] ?? 'Pending_QM';
+      final status = report['approval_status'] ?? report['approvalStatus'] ?? 'Pending_QS';
       final rejection = report['rejection_reason'] ?? report['rejectionReason'];
 
       return HygieneReportSummary(
@@ -122,8 +122,12 @@ class HygieneReportsListController extends GetxController {
 
     switch (selectedFilter.value) {
       case 'pending_my_approval':
-        if (role == UserRole.qualityManager) {
-          list = list.where((r) => r.approvalStatus == 'Pending_QM').toList();
+        if (role == UserRole.qualitySupervisor) {
+          list = list.where((r) => r.approvalStatus == 'Pending_QS').toList();
+        } else if (role == UserRole.qualityManager) {
+          list = list.where((r) =>
+              r.approvalStatus == 'Pending_QM' ||
+              r.approvalStatus == 'Pending_QM_Decision').toList();
         } else if (role == UserRole.factoryManager) {
           list = list.where((r) =>
               r.approvalStatus == 'Pending_GM' ||

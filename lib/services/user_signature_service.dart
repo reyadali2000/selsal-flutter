@@ -9,6 +9,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:get/get.dart';
 import 'api/auth_api_service.dart';
 import 'database_helper.dart';
+import 'pdf/arabic_pdf_service.dart';
 import 'user_database_service.dart';
 import 'user_session_service.dart';
 
@@ -21,11 +22,38 @@ class UserSignatureService {
 
   final Map<Object, Uint8List> _signatureCache = {};
   final Set<int> _syncedUsersInSession = {};
+  bool _signersSyncedInSession = false;
+  Future<void>? _signersSyncFuture;
 
   /// مسح الذاكرة المؤقتة للتواقيع لفرض جلب أحدث التواقيع المحدثة من قاعدة البيانات
   void clearCache() {
     _signatureCache.clear();
     _syncedUsersInSession.clear();
+    _signersSyncedInSession = false;
+  }
+
+  /// مزامنة دليل الموقّعين المعتمدين من السيرفر مرة واحدة في الجلسة عند الحاجة
+  Future<void> _ensureSignersSyncedFromServer() async {
+    if (_signersSyncedInSession) return;
+    if (!Get.isRegistered<AuthApiService>()) return;
+    if (_signersSyncFuture != null) {
+      await _signersSyncFuture;
+      return;
+    }
+    _signersSyncFuture = () async {
+      try {
+        final signers = await AuthApiService.to.getSignerDirectory();
+        if (signers.isNotEmpty) {
+          await UserDatabaseService.instance.upsertSignerDirectory(signers);
+          _signersSyncedInSession = true;
+        }
+      } catch (e) {
+        debugPrint('Signer directory sync skipped (offline/error): $e');
+      } finally {
+        _signersSyncFuture = null;
+      }
+    }();
+    await _signersSyncFuture;
   }
 
   /// توليد بصمة SHA-256 من مصفوفة بايتات
@@ -66,11 +94,15 @@ class UserSignatureService {
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder, Rect.fromLTWH(0, 0, width, height));
 
-    final cleanName = signerName
+    final split = ArabicPdfService.splitNameAndRole(signerName);
+    var cleanName = split.name.isNotEmpty ? split.name : signerName;
+    cleanName = cleanName
         .replaceAll('(منفذ الفحص)', '')
         .replaceAll('(مدير الجودة)', '')
         .replaceAll('(مدير المصنع)', '')
         .replaceAll('(المفتش)', '')
+        .replaceAll(RegExp(r'[\(\)\[\]]'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
 
     // خلفية شفافة تماماً بدون رسم أي لون أرضي (Transparent Background)
@@ -145,16 +177,20 @@ class UserSignatureService {
   }
 
   /// استرجاع توقيع المستخدم من قاعدة البيانات أو توليد توقيع افتراضي معتمد
-  /// يدعم تمرير userId أو البحث التلقائي باسم المستخدم / منفذ الفحص / دوره الوظيفي
+  /// يدعم تمرير userId أو branchId أو البحث التلقائي باسم المستخدم / منفذ الفحص / دوره الوظيفي
   Future<Uint8List> getSignatureBytesForUser({
     int? userId,
+    int? branchId,
     required String userName,
     String userPosition = 'أخصائي الجودة / منفذ الفحص',
     bool forceRefresh = false,
   }) async {
-    final cleanName = userName
-        .replaceAll(RegExp(r'\(.*?\)'), '')
-        .replaceAll(RegExp(r'\[.*?\]'), '')
+    // استخراج وتصفية الاسم الصافي عبر إزالة الأقواس المتداخلة والمسميات الوظيفية
+    final split = ArabicPdfService.splitNameAndRole(userName);
+    var cleanName = split.name.isNotEmpty ? split.name : userName;
+    cleanName = cleanName
+        .replaceAll(RegExp(r'[\(\)\[\]]'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     String effectiveName = cleanName.isNotEmpty ? cleanName : userName.trim();
 
@@ -162,6 +198,23 @@ class UserSignatureService {
     final strippedOfTitles = effectiveName
         .replaceAll(RegExp(r'^(دكتور|د\.?|أستاذ|أ\.?|مهندس|م\.?|المهندس|الدكتور|الأستاذ)\s+', caseSensitive: false), '')
         .trim();
+
+    // مطابقة مباشرة للشخصيات القيادية المعتمدة لحل الالتباس بين مدراء الفروع والأدوار
+    if (effectiveName.contains('العمري') || strippedOfTitles.contains('العمري')) {
+      effectiveName = 'د. خالد العمري';
+      userId ??= 6;
+    } else if (effectiveName.contains('الحاج') || strippedOfTitles.contains('الحاج')) {
+      effectiveName = 'أ. محمد الحاج';
+      userId ??= 5;
+    } else if (effectiveName.contains('حمود يسر') || strippedOfTitles.contains('حمود يسر')) {
+      effectiveName = 'أ. حمود يسر';
+      userId ??= 3;
+    } else if (effectiveName.contains('مراد') || strippedOfTitles.contains('مراد') || effectiveName.contains('نبيل')) {
+      effectiveName = 'نبيل مراد';
+      userId ??= 4;
+    } else if (effectiveName.contains('مازن') || strippedOfTitles.contains('مازن') || effectiveName.contains('الجلال')) {
+      effectiveName = 'أ. مازن الجلال';
+    }
 
     const usernameMap = {
       'basheer_fs': 'م. بشير القدسي',
@@ -188,21 +241,34 @@ class UserSignatureService {
     // التحقق مما إذا كان الاسم مجرد مسمى وظيفي عام وليس اسماً شخصياً
     final isGenericRole = effectiveName == 'مدير الجودة' ||
         effectiveName == 'مدير المصنع' ||
+        effectiveName.contains('مدير مصنع') ||
         effectiveName == 'مشرف الجودة' ||
+        effectiveName.contains('مشرف الجودة') ||
+        effectiveName.contains('مشرف جودة') ||
+        effectiveName.contains('مسؤول المختبر') ||
+        effectiveName.contains('مسئول المختبر') ||
         effectiveName == 'مفتش الجودة' ||
         effectiveName == 'أخصائي الجودة' ||
         effectiveName == 'منفذ الفحص';
 
+    int? effectiveUserId = (userId != null && userId > 0) ? userId : null;
+
+    final cacheKey = effectiveUserId ??
+        ((branchId != null && isGenericRole)
+            ? '${effectiveName}_$branchId'
+            : effectiveName);
+
     if (!forceRefresh) {
-      if (userId != null && userId > 0 && _signatureCache.containsKey(userId)) {
-        return _signatureCache[userId]!;
+      if (effectiveUserId != null && _signatureCache.containsKey(effectiveUserId)) {
+        return _signatureCache[effectiveUserId]!;
       }
       if (!isGenericRole && effectiveName.isNotEmpty && _signatureCache.containsKey(effectiveName)) {
         return _signatureCache[effectiveName]!;
       }
+      if (_signatureCache.containsKey(cacheKey)) {
+        return _signatureCache[cacheKey]!;
+      }
     }
-
-    int? effectiveUserId = (userId != null && userId > 0) ? userId : null;
 
     try {
       final db = await DatabaseHelper.instance.database;
@@ -216,75 +282,121 @@ class UserSignatureService {
             if (sessionUser != null && sessionUser.id != null && sessionUser.id! > 0) {
               final sFullName = sessionUser.fullName.trim();
               final sUsername = sessionUser.username.trim();
+              final sRole = sessionUser.role.name.toLowerCase();
               if (sFullName == effectiveName ||
                   sFullName == strippedOfTitles ||
                   sUsername.toLowerCase() == effectiveName.toLowerCase() ||
                   sUsername.toLowerCase() == strippedOfTitles.toLowerCase() ||
                   sFullName.contains(strippedOfTitles) ||
-                  strippedOfTitles.contains(sFullName)) {
+                  (strippedOfTitles.isNotEmpty && strippedOfTitles.contains(sFullName)) ||
+                  (isGenericRole && (
+                    (sRole == 'factorymanager' && (effectiveName.contains('مصنع') || userPosition.contains('مصنع'))) ||
+                    (sRole == 'qualitymanager' && (effectiveName.contains('مدير الجودة') || userPosition.contains('مدير الجودة'))) ||
+                    (sRole == 'qualitysupervisor' && (effectiveName.contains('مشرف') || userPosition.contains('مشرف')))
+                  ))) {
                 effectiveUserId = sessionUser.id;
+                if (effectiveName.isEmpty || isGenericRole) {
+                  effectiveName = sFullName;
+                }
               }
             }
           }
         } catch (_) {}
 
-        // 2. البحث بالاسم الكامل (مع اللقب أو مجرداً) أو اسم المستخدم في جدول Users
-        if (effectiveUserId == null) {
-          final userRows = await db.query(
-            'Users',
-            columns: ['id', 'full_name', 'job_title', 'role'],
-            where: 'full_name LIKE ? OR full_name LIKE ? OR username = ? OR username = ?',
-            whereArgs: ['%$effectiveName%', '%$strippedOfTitles%', effectiveName, strippedOfTitles],
-            limit: 1,
-          );
-          if (userRows.isNotEmpty) {
-            effectiveUserId = userRows.first['id'] as int?;
-            final dbFullName = userRows.first['full_name'] as String?;
-            if (dbFullName != null && dbFullName.trim().isNotEmpty) {
-              effectiveName = dbFullName.trim();
+        Future<void> resolveFromLocalDb() async {
+          // 2. البحث بالاسم الكامل (مع اللقب أو مجرداً) أو اسم المستخدم في جدول Users مع مراعاة الفرع
+          if (effectiveUserId == null) {
+            final orderBy = (branchId != null && branchId > 0)
+                ? '(CASE WHEN branch_id = $branchId THEN 0 ELSE 1 END), id ASC'
+                : 'id ASC';
+            final userRows = await db.query(
+              'Users',
+              columns: ['id', 'full_name', 'job_title', 'role'],
+              where: 'full_name LIKE ? OR full_name LIKE ? OR username = ? OR username = ?',
+              whereArgs: ['%$effectiveName%', '%$strippedOfTitles%', effectiveName, strippedOfTitles],
+              orderBy: orderBy,
+              limit: 1,
+            );
+            if (userRows.isNotEmpty) {
+              effectiveUserId = userRows.first['id'] as int?;
+              final dbFullName = userRows.first['full_name'] as String?;
+              if (dbFullName != null && dbFullName.trim().isNotEmpty) {
+                effectiveName = dbFullName.trim();
+              }
+            }
+          }
+
+          // 3. مطابقة الأدوار الوظيفية العامة (مثل "مشرف الجودة" أو "مفتش الجودة" أو "مدير الجودة" أو "مدير المصنع")
+          if (effectiveUserId == null) {
+            final textToSearch = '$userName $userPosition $cleanName'.toLowerCase();
+            String? targetRole;
+            String? arabicKeyword;
+            if (textToSearch.contains('مشرف') ||
+                textToSearch.contains('supervisor') ||
+                textToSearch.contains('مختبر') ||
+                textToSearch.contains('lab')) {
+              targetRole = 'qualitysupervisor';
+              arabicKeyword = 'مشرف';
+            } else if (textToSearch.contains('مفتش') ||
+                textToSearch.contains('أخصائي') ||
+                textToSearch.contains('منفذ') ||
+                textToSearch.contains('فاحص')) {
+              targetRole = 'qualityspecialist';
+              arabicKeyword = 'أخصائي';
+            } else if (textToSearch.contains('مدير الجودة') || textToSearch.contains('qualitymanager')) {
+              targetRole = 'qualitymanager';
+              arabicKeyword = 'مدير الجودة';
+            } else if (textToSearch.contains('مدير المصنع') || textToSearch.contains('مدير مصنع') || textToSearch.contains('مصنع')) {
+              targetRole = 'factorymanager';
+              arabicKeyword = 'مدير المصنع';
+            }
+
+            if (targetRole != null) {
+              // نفضل أولاً المستخدم المناسب للفرع المحدد، ثم المستخدم الذي يملك توقيعاً مخصصاً محفوظاً ونشطاً
+              String orderBy = '';
+              if (branchId != null && branchId > 0) {
+                orderBy = '(CASE WHEN u.branch_id = $branchId THEN 0 ELSE 1 END), ';
+              }
+              orderBy += '(CASE WHEN s.id IS NOT NULL THEN 0 ELSE 1 END), u.id ASC';
+
+              final rawSql = '''
+                SELECT u.id, u.full_name
+                FROM Users u
+                LEFT JOIN user_signatures s ON u.id = s.user_id AND s.is_active = 1
+                WHERE (LOWER(u.role) = ? OR LOWER(u.role) LIKE ? OR u.role LIKE ? OR u.job_title LIKE ? OR u.job_title LIKE ?) AND u.is_active = 1
+                ORDER BY $orderBy
+                LIMIT 1
+              ''';
+              final roleRows = await db.rawQuery(
+                rawSql,
+                [targetRole, '%$targetRole%', '%$arabicKeyword%', '%$cleanName%', '%$arabicKeyword%'],
+              );
+              if (roleRows.isNotEmpty) {
+                effectiveUserId = roleRows.first['id'] as int?;
+                final dbName = roleRows.first['full_name'] as String?;
+                if (dbName != null && dbName.trim().isNotEmpty && (effectiveName.isEmpty || isGenericRole)) {
+                  effectiveName = dbName.trim();
+                }
+              }
             }
           }
         }
 
-        // 3. مطابقة الأدوار الوظيفية العامة (مثل "مفتش الجودة" أو "مدير الجودة" أو "مدير المصنع")
-        if (effectiveUserId == null) {
-          final textToSearch = '$userName $userPosition $cleanName';
-          String? targetRole;
-          if (textToSearch.contains('مفتش') ||
-              textToSearch.contains('أخصائي') ||
-              textToSearch.contains('منفذ') ||
-              textToSearch.contains('فاحص')) {
-            targetRole = 'qualityspecialist';
-          } else if (textToSearch.contains('مدير الجودة')) {
-            targetRole = 'qualitymanager';
-          } else if (textToSearch.contains('مدير المصنع') || textToSearch.contains('مدير مصنع')) {
-            targetRole = 'factorymanager';
-          }
-
-          if (targetRole != null) {
-            // نفضل أولاً المستخدم الذي يملك توقيعاً مخصصاً محفوظاً ونشطاً في user_signatures
-            final rawSql = '''
-              SELECT u.id 
-              FROM Users u
-              LEFT JOIN user_signatures s ON u.id = s.user_id AND s.is_active = 1
-              WHERE (LOWER(u.role) = ? OR LOWER(u.role) LIKE ? OR u.job_title LIKE ?) AND u.is_active = 1
-              ORDER BY (CASE WHEN s.id IS NOT NULL THEN 0 ELSE 1 END), u.id ASC
-              LIMIT 1
-            ''';
-            final roleRows = await db.rawQuery(rawSql, [targetRole, '%$targetRole%', '%$cleanName%']);
-            if (roleRows.isNotEmpty) {
-              effectiveUserId = roleRows.first['id'] as int?;
-            }
-          }
+        await resolveFromLocalDb();
+        if (effectiveUserId == null && !_signersSyncedInSession) {
+          await _ensureSignersSyncedFromServer();
+          await resolveFromLocalDb();
         }
       }
 
       // البحث عن التوقيع المخصص (محلياً أولاً، ثم من السيرفر ليتزامن عبر الأجهزة)
-      if (effectiveUserId != null) {
-        final customBytes = await getCustomUserSignatureBytes(effectiveUserId);
+      final resolvedUserId = effectiveUserId;
+      if (resolvedUserId != null) {
+        final customBytes = await getCustomUserSignatureBytes(resolvedUserId);
         if (customBytes != null) {
-          _signatureCache[effectiveUserId] = customBytes;
+          _signatureCache[resolvedUserId] = customBytes;
           if (!isGenericRole && effectiveName.isNotEmpty) _signatureCache[effectiveName] = customBytes;
+          _signatureCache[cacheKey] = customBytes;
           return customBytes;
         }
       }
@@ -297,12 +409,14 @@ class UserSignatureService {
       signerName: effectiveName,
       signerPosition: userPosition,
     );
-    if (effectiveUserId != null) {
-      _signatureCache[effectiveUserId] = generated;
+    final resolvedUserIdForCache = effectiveUserId;
+    if (resolvedUserIdForCache != null) {
+      _signatureCache[resolvedUserIdForCache] = generated;
     }
     if (!isGenericRole && effectiveName.isNotEmpty) {
       _signatureCache[effectiveName] = generated;
     }
+    _signatureCache[cacheKey] = generated;
     return generated;
   }
 

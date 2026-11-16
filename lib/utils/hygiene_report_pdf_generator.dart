@@ -18,11 +18,14 @@ class HygieneReportPdfGenerator {
     String branchName = 'مصنع أرتل',
     String shiftName = 'الأولى',
     String approvalStatus = 'Approved',
+    String? qsApprovedBy,
+    DateTime? qsApprovedAt,
     String? qmApprovedBy,
     DateTime? qmApprovedAt,
     String? gmApprovedBy,
     DateTime? gmApprovedAt,
     Uint8List? inspectorSignatureBytes,
+    Uint8List? qsSignatureBytes,
     Uint8List? qmSignatureBytes,
     Uint8List? gmSignatureBytes,
     Uint8List? rejectedSignatureBytes,
@@ -31,21 +34,53 @@ class HygieneReportPdfGenerator {
   }) async {
     // تحميل التوقيعات المعتمدة تلقائياً إذا لم يتم تمريرها
     final sigService = UserSignatureService.instance;
+    final int? derivedBranchId = branchName.contains('سنحان') ? 2 : (branchName.contains('أرتل') ? 1 : null);
     inspectorSignatureBytes ??= await sigService.getSignatureBytesForUser(
+      branchId: derivedBranchId,
       userName: supervisorName.isNotEmpty ? supervisorName : 'مفتش الجودة',
       userPosition: 'مفتش الجودة / منفذ الفحص',
     );
+    if (qsSignatureBytes == null && qsApprovedBy != null && qsApprovedBy.isNotEmpty) {
+      qsSignatureBytes = await sigService.getSignatureBytesForUser(
+        branchId: derivedBranchId,
+        userName: qsApprovedBy,
+        userPosition: 'مشرف الجودة',
+      );
+    }
     if (qmSignatureBytes == null && qmApprovedBy != null && qmApprovedBy.isNotEmpty) {
       qmSignatureBytes = await sigService.getSignatureBytesForUser(
+        branchId: derivedBranchId,
         userName: qmApprovedBy,
         userPosition: 'مدير الجودة',
       );
     }
-    if (gmSignatureBytes == null && gmApprovedBy != null && gmApprovedBy.isNotEmpty) {
+    if (gmSignatureBytes == null && ((gmApprovedBy != null && gmApprovedBy.isNotEmpty) || (gmDecisionBy != null && gmDecisionBy.isNotEmpty))) {
+      final effectiveGm = (gmDecisionBy != null && gmDecisionBy.isNotEmpty) ? gmDecisionBy : gmApprovedBy!;
       gmSignatureBytes = await sigService.getSignatureBytesForUser(
-        userName: gmApprovedBy,
+        branchId: derivedBranchId,
+        userName: effectiveGm,
         userPosition: 'مدير المصنع',
       );
+    }
+    if (rejectedSignatureBytes == null && ApprovalStatus.isRejectedStatus(approvalStatus)) {
+      final rejector = ApprovalStatus.rejectorName(
+        rejectedBy: rejectedBy,
+        gmDecisionBy: gmDecisionBy,
+        status: approvalStatus,
+      );
+      if (rejector != null && rejector.isNotEmpty) {
+        final isGmRej = ApprovalStatus.rejectedByFactoryManager(
+          rejectedBy: rejectedBy,
+          gmDecisionBy: gmDecisionBy,
+          qmApprovedBy: qmApprovedBy,
+          status: approvalStatus,
+        );
+        rejectedSignatureBytes = await sigService.getSignatureBytesForUser(
+          branchId: derivedBranchId,
+          userName: rejector,
+          userPosition: isGmRej ? 'مدير المصنع' : 'مدير الجودة',
+        );
+      }
     }
 
     await ArabicPdfService.initialize();
@@ -83,11 +118,14 @@ class HygieneReportPdfGenerator {
             supervisorName: supervisorName,
             reportDate: reportDate,
             approvalStatus: approvalStatus,
+            qsApprovedBy: qsApprovedBy,
+            qsApprovedAt: qsApprovedAt,
             qmApprovedBy: qmApprovedBy,
             qmApprovedAt: qmApprovedAt,
             gmApprovedBy: gmApprovedBy,
             gmApprovedAt: gmApprovedAt,
             inspectorSignatureBytes: inspectorSignatureBytes,
+            qsSignatureBytes: qsSignatureBytes,
             qmSignatureBytes: qmSignatureBytes,
             gmSignatureBytes: gmSignatureBytes,
             rejectedSignatureBytes: rejectedSignatureBytes,
@@ -110,11 +148,14 @@ class HygieneReportPdfGenerator {
     String branchName = 'مصنع أرتل',
     String shiftName = 'الأولى',
     String approvalStatus = 'Approved',
+    String? qsApprovedBy,
+    DateTime? qsApprovedAt,
     String? qmApprovedBy,
     DateTime? qmApprovedAt,
     String? gmApprovedBy,
     DateTime? gmApprovedAt,
     Uint8List? inspectorSignatureBytes,
+    Uint8List? qsSignatureBytes,
     Uint8List? qmSignatureBytes,
     Uint8List? gmSignatureBytes,
     Uint8List? rejectedSignatureBytes,
@@ -131,11 +172,14 @@ class HygieneReportPdfGenerator {
       branchName: branchName,
       shiftName: shiftName,
       approvalStatus: approvalStatus,
+      qsApprovedBy: qsApprovedBy,
+      qsApprovedAt: qsApprovedAt,
       qmApprovedBy: qmApprovedBy,
       qmApprovedAt: qmApprovedAt,
       gmApprovedBy: gmApprovedBy,
       gmApprovedAt: gmApprovedAt,
       inspectorSignatureBytes: inspectorSignatureBytes,
+      qsSignatureBytes: qsSignatureBytes,
       qmSignatureBytes: qmSignatureBytes,
       gmSignatureBytes: gmSignatureBytes,
       rejectedSignatureBytes: rejectedSignatureBytes,
@@ -433,11 +477,14 @@ class HygieneReportPdfGenerator {
     required String supervisorName,
     required String reportDate,
     required String approvalStatus,
+    String? qsApprovedBy,
+    DateTime? qsApprovedAt,
     String? qmApprovedBy,
     DateTime? qmApprovedAt,
     String? gmApprovedBy,
     DateTime? gmApprovedAt,
     Uint8List? inspectorSignatureBytes,
+    Uint8List? qsSignatureBytes,
     Uint8List? qmSignatureBytes,
     Uint8List? gmSignatureBytes,
     Uint8List? rejectedSignatureBytes,
@@ -445,89 +492,49 @@ class HygieneReportPdfGenerator {
     String? gmDecisionBy,
   }) {
     final isClosed = approvalStatus == 'Closed';
-    final isRejected = approvalStatus == 'Rejected' || approvalStatus == 'Rejected_By_GM';
-    final isPendingGm = approvalStatus == 'Pending_GM';
+    final isPendingQm = approvalStatus == 'Pending_QM';
     final isApproved = approvalStatus == 'Approved';
 
-    bool qmSigned = false;
-    bool qmIsApproved = false;
-    bool qmIsRejected = false;
-    
-    bool gmSigned = false;
-    bool gmIsApproved = false;
-    bool gmIsRejected = false;
-
+    final isQsRejected = ApprovalStatus.rejectedByQualitySupervisor(
+      rejectedBy: rejectedBy,
+      status: approvalStatus,
+    );
     final isQmRejected = ApprovalStatus.rejectedByQualityManager(
       rejectedBy: rejectedBy,
       gmDecisionBy: gmDecisionBy,
       qmApprovedBy: qmApprovedBy,
       status: approvalStatus,
     );
-    final isGmRejected = ApprovalStatus.rejectedByFactoryManager(
-      rejectedBy: rejectedBy,
-      gmDecisionBy: gmDecisionBy,
-      qmApprovedBy: qmApprovedBy,
-      status: approvalStatus,
-    );
-    final wasQmApproved = ApprovalStatus.wasApprovedByQmPriorToGmRejection(
-      qmApprovedBy: qmApprovedBy,
-      rejectedBy: rejectedBy,
-      gmDecisionBy: gmDecisionBy,
-      status: approvalStatus,
-    );
-    final wasQmRejected = ApprovalStatus.wasRejectedByQmPriorToGmRejection(
-      rejectedBy: rejectedBy,
-      gmDecisionBy: gmDecisionBy,
-      status: approvalStatus,
-    );
 
-    if (isClosed) {
-      qmSigned = true;
-      gmSigned = true;
-      gmIsApproved = true;
-    } else if (isApproved) {
-      qmSigned = true; qmIsApproved = true;
-      gmSigned = true; gmIsApproved = true;
-    } else if (isPendingGm) {
-      qmSigned = true; qmIsApproved = true;
-    } else if (isRejected) {
-      if (isGmRejected || gmApprovedAt != null || (gmApprovedBy != null && gmApprovedBy.isNotEmpty) || wasQmApproved || wasQmRejected) {
-        gmSigned = true; gmIsRejected = true;
-        if (wasQmRejected) {
-          qmSigned = true; qmIsRejected = true; qmIsApproved = false;
-        } else {
-          qmSigned = true; qmIsApproved = true;
-        }
-      } else {
-        qmSigned = true; qmIsRejected = true;
-      }
-    }
+    final bool qsSigned = !isQsRejected && ((qsApprovedBy != null && qsApprovedBy.isNotEmpty) || isPendingQm || isApproved || isClosed || isQmRejected);
+    final bool qsIsApproved = qsSigned;
+    final bool qsIsRejected = isQsRejected;
 
-    final gmName = isGmRejected
-        ? (gmDecisionBy ?? rejectedBy ?? 'مدير المصنع')
-        : (gmApprovedBy ?? gmDecisionBy ?? (gmSigned ? 'خالد العمري' : '________________'));
+    final bool qmSigned = isApproved || isClosed || isQmRejected;
+    final bool qmIsApproved = isApproved || isClosed;
+    final bool qmIsRejected = isQmRejected;
 
-    final qmName = (isClosed || isQmRejected || wasQmRejected)
+    final qsName = isQsRejected
+        ? (rejectedBy ?? 'مشرف الجودة')
+        : (qsApprovedBy ?? (qsSigned ? 'مشرف الجودة' : '________________'));
+
+    final qmName = isQmRejected
         ? (rejectedBy ?? qmApprovedBy ?? 'حمود يسر')
         : (qmApprovedBy ?? (qmSigned ? 'حمود يسر' : '________________'));
 
-    final gmDateStr = gmApprovedAt != null
-        ? ArabicPdfService.formatArabicDate(gmApprovedAt)
-        : (isClosed ? 'معتمد' : (gmSigned ? (gmIsRejected ? 'مرفوض' : 'معتمد') : '  /  / 2026م'));
+    final qsDateStr = qsApprovedAt != null
+        ? ArabicPdfService.formatArabicDate(qsApprovedAt)
+        : (qsIsRejected ? 'مرفوض' : (qsSigned ? 'معتمد' : '  /  / 2026م'));
 
     final qmDateStr = qmApprovedAt != null
         ? ArabicPdfService.formatArabicDate(qmApprovedAt)
-        : (isClosed ? 'مرفوض بإجراء تصحيحي' : (qmSigned ? (qmIsRejected ? 'مرفوض' : 'معتمد') : '  /  / 2026م'));
+        : (isClosed ? 'معتمد (إغلاق الإجراء)' : (qmSigned ? (qmIsRejected ? 'مرفوض' : 'معتمد') : '  /  / 2026م'));
 
-    String gmStatusText = isClosed
-        ? 'معتمد (إغلاق الإجراء التصحيحي)'
-        : (gmIsApproved ? 'معتمد' : (gmIsRejected ? 'مرفوض' : 'بانتظار الاعتماد'));
+    String qsStatusText = qsIsApproved ? 'معتمد' : (qsIsRejected ? 'مرفوض' : 'بانتظار الاعتماد');
 
     String qmStatusText = isClosed
-        ? 'مرفوض بإجراء تصحيحي'
-        : (qmIsApproved
-            ? (isGmRejected || wasQmApproved ? 'معتمد سابقاً (أُلغي برفض الإدارة)' : 'معتمد')
-            : (qmIsRejected ? 'مرفوض' : 'بانتظار الاعتماد'));
+        ? 'معتمد (إغلاق الإجراء التصحيحي)'
+        : (qmIsApproved ? 'معتمد' : (qmIsRejected ? 'مرفوض' : 'بانتظار الاعتماد'));
 
     return pw.Container(
       decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.black, width: 1.0)),
@@ -545,7 +552,7 @@ class HygieneReportPdfGenerator {
               pw.Padding(
                 padding: const pw.EdgeInsets.symmetric(vertical: 4),
                 child: pw.Text(
-                  'اعتماد مدير المصنع',
+                  'اعتماد مدير الجودة',
                   textAlign: pw.TextAlign.center,
                   style: ArabicPdfService.bold(fontSize: 10),
                 ),
@@ -553,7 +560,7 @@ class HygieneReportPdfGenerator {
               pw.Padding(
                 padding: const pw.EdgeInsets.symmetric(vertical: 4),
                 child: pw.Text(
-                  'مدير الجودة',
+                  'اعتماد مشرف الجودة',
                   textAlign: pw.TextAlign.center,
                   style: ArabicPdfService.bold(fontSize: 10),
                 ),
@@ -571,22 +578,22 @@ class HygieneReportPdfGenerator {
           pw.TableRow(
             children: [
               _buildSigBox(
-                name: gmName,
-                statusText: gmStatusText,
-                dateText: gmDateStr,
-                isApproved: gmIsApproved,
-                isRejected: gmIsRejected,
-                hasSigned: gmSigned,
-                signatureBytes: gmIsRejected ? rejectedSignatureBytes : (gmSigned ? gmSignatureBytes : null),
-              ),
-              _buildSigBox(
                 name: qmName,
                 statusText: qmStatusText,
                 dateText: qmDateStr,
                 isApproved: qmIsApproved,
                 isRejected: qmIsRejected,
                 hasSigned: qmSigned,
-                signatureBytes: qmSigned ? (qmSignatureBytes ?? rejectedSignatureBytes) : null,
+                signatureBytes: qmIsRejected ? rejectedSignatureBytes : (qmSigned ? qmSignatureBytes : null),
+              ),
+              _buildSigBox(
+                name: qsName,
+                statusText: qsStatusText,
+                dateText: qsDateStr,
+                isApproved: qsIsApproved,
+                isRejected: qsIsRejected,
+                hasSigned: qsSigned || qsIsRejected,
+                signatureBytes: qsIsRejected ? rejectedSignatureBytes : (qsSigned ? qsSignatureBytes : null),
               ),
               _buildSigBox(
                 name: supervisorName,

@@ -14,7 +14,7 @@ class DynamicReportsApiService extends GetxService {
     }
     return [];
   }
-  Future<void> addApproval({
+  Future<ApiResponse> addApproval({
     required int recordId,
     required String approvalStatus,
     String? rejectionReason,
@@ -44,8 +44,14 @@ class DynamicReportsApiService extends GetxService {
     DateTime? gmDecisionAt,
     int? rejectionCount,
   }) async {
+    final bool isRejectAction =
+        approvalStatus == 'Rejected' ||
+        approvalStatus == 'Rejected_By_GM' ||
+        approvalStatus == 'Rejected_Final' ||
+        (approvalStatus == 'Corrective_In_Progress' && rejectionReason != null && rejectionReason.trim().isNotEmpty) ||
+        (approvalStatus == 'Pending_GM_Decision' && gmDecision == 'Rejected');
     final body = {
-      'action': (approvalStatus == 'Rejected' || approvalStatus == 'Rejected_By_GM' || approvalStatus == 'Rejected_Final')
+      'action': isRejectAction
           ? 'Rejected'
           : (approvalStatus == 'Returned' ? 'Returned' : 'Approved'),
       'approval_status': approvalStatus,
@@ -78,13 +84,21 @@ class DynamicReportsApiService extends GetxService {
       'gm_approved_by': gmApprovedBy,
       'gm_approved_at': gmApprovedAt?.toIso8601String(),
     };
-    await _client.writeQueued(
+    final response = await _client.writeQueued(
       'POST',
       '/DynamicReports/records/$recordId/approvals',
       body: body,
       entityType: 'dr_approval',
       entityId: recordId,
     );
+    if (!response.isSuccess) {
+      throw Exception(
+        response.message.isNotEmpty
+            ? response.message
+            : 'فشلت عملية الاعتماد على الخادم',
+      );
+    }
+    return response;
   }
   static DynamicReportsApiService get to => Get.find<DynamicReportsApiService>();
 

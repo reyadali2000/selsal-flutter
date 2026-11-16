@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import '../constants/app_colors.dart';
@@ -15,6 +16,9 @@ class QuickRoleSwitcher extends StatelessWidget {
     final session = UserSessionService.to;
 
     return Obx(() {
+      if (!kDebugMode && !session.isAdmin) {
+        return const SizedBox.shrink();
+      }
       final role = session.currentRole.value;
       final roleName = session.roleTitle;
       final roleColor = session.roleColor;
@@ -86,6 +90,7 @@ class QuickRoleSwitcher extends StatelessWidget {
 
   static void showRoleDialog([BuildContext? context]) {
     final session = UserSessionService.to;
+    if (!kDebugMode && !session.isAdmin) return;
 
     final isDark = ThemeService.to.isDarkMode.value;
     Get.bottomSheet(

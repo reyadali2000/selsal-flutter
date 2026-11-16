@@ -5,7 +5,8 @@ class Validators {
   static const double phMin = 6.5;
   static const double phMax = 8.5;
   static const double tdsMax = 150.0;
-  static const double ozoneMax = 0.5;
+  static const double ozoneMin = 0.0;
+  static const double ozoneMax = 0.45;
   static const double uvMin = 40.0;
 
   /// التحقق من صلاحية قراءة pH
@@ -15,7 +16,7 @@ class Validators {
   static bool isTdsValid(double value) => value <= tdsMax;
 
   /// التحقق من صلاحية قراءة الأوزون
-  static bool isOzoneValid(double value) => value <= ozoneMax;
+  static bool isOzoneValid(double value) => value >= ozoneMin && value <= ozoneMax;
 
   /// التحقق من صلاحية قراءة UV
   static bool isUvValid(double value) => value >= uvMin;

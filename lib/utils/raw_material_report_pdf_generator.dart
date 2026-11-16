@@ -25,15 +25,21 @@ class RawMaterialReportPdfGenerator {
     await ArabicPdfService.initialize();
     // Auto-load signatures if not supplied
     inspectorSignatureBytes ??= await UserSignatureService.instance.getSignatureBytesForUser(
+      branchId: report.branchId,
       userName: report.inspectorName,
       userPosition: 'مفتش الجودة',
     );
 
-    final bool isRejectorGmEarly = (report.gmDecisionBy != null && report.gmDecisionBy == report.rejectedBy) ||
-        (report.rejectedBy != null && (report.rejectedBy!.contains('مدير المصنع') || report.rejectedBy!.contains('العمري')));
+    final bool isRejectorGmEarly = ApprovalStatus.rejectedByFactoryManager(
+      rejectedBy: report.rejectedBy,
+      gmDecisionBy: report.gmDecisionBy,
+      qmApprovedBy: report.qmApprovedBy,
+      status: report.approvalStatus,
+    );
     final effectiveQmUser = report.qmApprovedBy ?? (!isRejectorGmEarly ? report.rejectedBy : null);
     if (effectiveQmUser != null && effectiveQmUser.isNotEmpty) {
       qmSignatureBytes ??= await UserSignatureService.instance.getSignatureBytesForUser(
+        branchId: report.branchId,
         userName: effectiveQmUser,
         userPosition: 'مدير الجودة',
       );
@@ -50,9 +56,44 @@ class RawMaterialReportPdfGenerator {
             : (isQsDone ? 'مشرف الجودة' : '');
     if (qsSignerName.isNotEmpty) {
       qsSignatureBytes ??= await UserSignatureService.instance.getSignatureBytesForUser(
+        branchId: report.branchId,
         userName: qsSignerName,
         userPosition: 'مشرف الجودة',
       );
+    }
+
+    final gmSignerName = report.gmDecisionBy ??
+        report.gmApprovedBy ??
+        (report.approvalStatus == 'Approved' || report.approvalStatus == 'Closed'
+            ? (report.branchId == 2 ? 'محمد الحاج' : 'خالد العمري')
+            : null);
+    if (gmSignerName != null && gmSignerName.isNotEmpty) {
+      gmSignatureBytes ??= await UserSignatureService.instance.getSignatureBytesForUser(
+        branchId: report.branchId,
+        userName: gmSignerName,
+        userPosition: 'مدير المصنع',
+      );
+    }
+
+    if (rejectedSignatureBytes == null && ApprovalStatus.isRejectedStatus(report.approvalStatus)) {
+      final rejector = ApprovalStatus.rejectorName(
+        rejectedBy: report.rejectedBy,
+        gmDecisionBy: report.gmDecisionBy,
+        status: report.approvalStatus,
+      );
+      if (rejector != null && rejector.isNotEmpty) {
+        final isGmRej = ApprovalStatus.rejectedByFactoryManager(
+          rejectedBy: report.rejectedBy,
+          gmDecisionBy: report.gmDecisionBy,
+          qmApprovedBy: report.qmApprovedBy,
+          status: report.approvalStatus,
+        );
+        rejectedSignatureBytes = await UserSignatureService.instance.getSignatureBytesForUser(
+          branchId: report.branchId,
+          userName: rejector,
+          userPosition: isGmRej ? 'مدير المصنع' : 'مدير الجودة',
+        );
+      }
     }
 
     final pdf = pw.Document();

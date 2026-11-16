@@ -118,6 +118,18 @@ class AuthApiService extends GetxService {
     return response.isSuccess;
   }
 
+  /// جلب دليل الموقّعين المعتمدين (متاح لأي مستخدم نشط لمزامنة التواقيع)
+  Future<List<Map<String, dynamic>>> getSignerDirectory() async {
+    final response = await _client.get('/Auth/signers');
+    if (response.isSuccess && response.data is List) {
+      return (response.data as List)
+          .whereType<Map>()
+          .map((m) => Map<String, dynamic>.from(m))
+          .toList();
+    }
+    return [];
+  }
+
   /// جلب جميع المستخدمين (لإدارة المستخدمين)
   Future<List<UserModel>> getAllUsers() async {
     final response = await _client.get('/Auth/users');

@@ -279,7 +279,7 @@ class DashboardController extends GetxController {
           if (role == UserRole.qualitySupervisor) {
             roleApprovalStatuses = ['Pending_QS'];
           } else if (role == UserRole.qualityManager) {
-            roleApprovalStatuses = ['Pending_QM'];
+            roleApprovalStatuses = ['Pending_QM', 'Pending_QM_Decision'];
             microApprovalStatus = 'Pending_Micro_QM';
           } else if (role == UserRole.factoryManager) {
             roleApprovalStatuses = ['Pending_GM', 'Pending_GM_Decision'];
@@ -289,8 +289,8 @@ class DashboardController extends GetxController {
           }
         }
 
-        final canWater = (session?.isAdmin ?? false) || (session?.isGeneralManager ?? false) || (session?.canViewReports ?? false) || (session?.canCreateWaterReports ?? false) || (session?.canApproveQM ?? false) || (session?.canApproveGM ?? false);
-        final canHygiene = (session?.isAdmin ?? false) || (session?.isGeneralManager ?? false) || (session?.canViewHealthReports ?? false) || (session?.canCreateHygieneReports ?? false) || (session?.canApproveQM ?? false) || (session?.canApproveGM ?? false);
+        final canWater = (session?.isAdmin ?? false) || (session?.isGeneralManager ?? false) || (session?.canViewReports ?? false) || (session?.canCreateWaterReports ?? false) || (session?.canApproveQSupervisor ?? false) || (session?.canApproveQM ?? false) || (session?.canApproveGM ?? false);
+        final canHygiene = (session?.isAdmin ?? false) || (session?.isGeneralManager ?? false) || (session?.canViewHealthReports ?? false) || (session?.canCreateHygieneReports ?? false) || (session?.canApproveQSupervisor ?? false) || (session?.canApproveQM ?? false) || (session?.canApproveGM ?? false);
         final canRawMaterial = (session?.isAdmin ?? false) || (session?.isGeneralManager ?? false) || (session?.canViewReports ?? false) || (session?.canCreateRawMaterialReports ?? false) || (session?.canApproveQM ?? false) || (session?.canApproveGM ?? false);
 
         int totalStatic = 0;
@@ -365,8 +365,8 @@ class DashboardController extends GetxController {
 
       // 10. Corrective Actions — بطاقة الإجراءات التصحيحية لمدير المصنع
       if (canApproveFlow) {
-        final canWater = (session?.isAdmin ?? false) || (session?.isGeneralManager ?? false) || (session?.canViewReports ?? false) || (session?.canCreateWaterReports ?? false) || (session?.canApproveQM ?? false) || (session?.canApproveGM ?? false);
-        final canHygiene = (session?.isAdmin ?? false) || (session?.isGeneralManager ?? false) || (session?.canViewHealthReports ?? false) || (session?.canCreateHygieneReports ?? false) || (session?.canApproveQM ?? false) || (session?.canApproveGM ?? false);
+        final canWater = (session?.isAdmin ?? false) || (session?.isGeneralManager ?? false) || (session?.canViewReports ?? false) || (session?.canCreateWaterReports ?? false) || (session?.canApproveQSupervisor ?? false) || (session?.canApproveQM ?? false) || (session?.canApproveGM ?? false);
+        final canHygiene = (session?.isAdmin ?? false) || (session?.isGeneralManager ?? false) || (session?.canViewHealthReports ?? false) || (session?.canCreateHygieneReports ?? false) || (session?.canApproveQSupervisor ?? false) || (session?.canApproveQM ?? false) || (session?.canApproveGM ?? false);
         final canRawMaterial = (session?.isAdmin ?? false) || (session?.isGeneralManager ?? false) || (session?.canViewReports ?? false) || (session?.canCreateRawMaterialReports ?? false) || (session?.canApproveQM ?? false) || (session?.canApproveGM ?? false);
 
         final legacyCorrective = await db.getCorrectiveActionLegacyReports(

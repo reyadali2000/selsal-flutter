@@ -22,7 +22,10 @@ class FinalProductReportPdfGenerator {
     Map<int, QualityStandard>? standards,
     required String shiftName,
     required String productName,
+    String? qsApprovedBy,
+    DateTime? qsApprovedAt,
     Uint8List? inspectorSignatureBytes,
+    Uint8List? qsSignatureBytes,
     Uint8List? qmSignatureBytes,
     Uint8List? gmSignatureBytes,
     Uint8List? microEntererSignatureBytes,
@@ -47,36 +50,55 @@ class FinalProductReportPdfGenerator {
     // Auto-load signatures if not supplied
     final sigService = UserSignatureService.instance;
     inspectorSignatureBytes ??= await sigService.getSignatureBytesForUser(
+      branchId: log.branchId,
       userName: log.sampleTaker?.isNotEmpty == true ? log.sampleTaker! : 'صلاح الجابري',
       userPosition: 'منفذ الفحص / أخصائي جودة',
     );
+    if (qsSignatureBytes == null && qsApprovedBy != null && qsApprovedBy.isNotEmpty) {
+      qsSignatureBytes = await sigService.getSignatureBytesForUser(
+        branchId: log.branchId,
+        userName: qsApprovedBy,
+        userPosition: 'مشرف الجودة',
+      );
+    }
     if (qmSignatureBytes == null && (log.qmApprovedBy?.isNotEmpty == true || log.approvalStatus == 'Closed')) {
       qmSignatureBytes = await sigService.getSignatureBytesForUser(
+        branchId: log.branchId,
         userName: log.qmApprovedBy?.isNotEmpty == true ? log.qmApprovedBy! : 'حمود يسر',
         userPosition: 'مدير الجودة',
       );
     }
     if (gmSignatureBytes == null && (log.gmApprovedBy?.isNotEmpty == true || log.gmDecisionBy?.isNotEmpty == true || log.approvalStatus == 'Closed')) {
       gmSignatureBytes = await sigService.getSignatureBytesForUser(
-        userName: log.gmDecisionBy?.isNotEmpty == true ? log.gmDecisionBy! : (log.gmApprovedBy?.isNotEmpty == true ? log.gmApprovedBy! : 'خالد العمري'),
+        branchId: log.branchId,
+        userName: log.gmDecisionBy?.isNotEmpty == true
+            ? log.gmDecisionBy!
+            : (log.gmApprovedBy?.isNotEmpty == true
+                ? log.gmApprovedBy!
+                : (log.branchId == 2 ? 'محمد الحاج' : 'خالد العمري')),
         userPosition: 'مدير المصنع',
       );
     }
 
     if (microQmSignatureBytes == null && (log.microQmApprovedBy?.isNotEmpty == true || log.approvalStatus == 'Closed')) {
       microQmSignatureBytes = await sigService.getSignatureBytesForUser(
+        branchId: log.branchId,
         userName: log.microQmApprovedBy?.isNotEmpty == true ? log.microQmApprovedBy! : 'حمود يسر',
         userPosition: 'مدير الجودة',
       );
     }
     if (microGmSignatureBytes == null && (log.microGmApprovedBy?.isNotEmpty == true || log.approvalStatus == 'Closed')) {
       microGmSignatureBytes = await sigService.getSignatureBytesForUser(
-        userName: log.microGmApprovedBy?.isNotEmpty == true ? log.microGmApprovedBy! : 'خالد العمري',
+        branchId: log.branchId,
+        userName: log.microGmApprovedBy?.isNotEmpty == true
+            ? log.microGmApprovedBy!
+            : (log.branchId == 2 ? 'محمد الحاج' : 'خالد العمري'),
         userPosition: 'مدير المصنع',
       );
     }
     if (microEntererSignatureBytes == null && log.microEnteredBy != null && log.microEnteredBy!.isNotEmpty) {
       microEntererSignatureBytes = await sigService.getSignatureBytesForUser(
+        branchId: log.branchId,
         userName: log.microEnteredBy!,
         userPosition: 'منفذ الفحص / أخصائي جودة',
       );
@@ -161,7 +183,10 @@ class FinalProductReportPdfGenerator {
                       ttfBold,
                       title: 'اعتماد الفحوصات الميكروبيولوجية',
                       isMicro: true,
+                      qsApprovedBy: qsApprovedBy,
+                      qsApprovedAt: qsApprovedAt,
                       inspectorSignatureBytes: microEntererSignatureBytes ?? inspectorSignatureBytes,
+                      qsSignatureBytes: qsSignatureBytes,
                       qmSignatureBytes: microQmSignatureBytes,
                       gmSignatureBytes: microGmSignatureBytes,
                       rejectedSignatureBytes: rejectedSignatureBytes,
@@ -181,7 +206,10 @@ class FinalProductReportPdfGenerator {
               ttfBold,
               title: 'اعتماد الفحوصات الظاهرية، الفيزيائية والكيميائية',
               isMicro: false,
+              qsApprovedBy: qsApprovedBy,
+              qsApprovedAt: qsApprovedAt,
               inspectorSignatureBytes: inspectorSignatureBytes,
+              qsSignatureBytes: qsSignatureBytes,
               qmSignatureBytes: qmSignatureBytes,
               gmSignatureBytes: gmSignatureBytes,
               rejectedSignatureBytes: rejectedSignatureBytes,
@@ -473,7 +501,7 @@ class FinalProductReportPdfGenerator {
     if (paramName.contains('النترات')) return '< 50 mg/l';
     if (paramName.contains('الكبريتات')) return '< 250 mg/l';
     if (paramName.contains('البيكربونات')) return '< 250 mg/l';
-    if (paramName.contains('الأوزون')) return '0.25 - 0.45 mg/l';
+    if (paramName.contains('الأوزون')) return '0 - 0.45 mg/l';
     if (paramName.contains('الكلور')) return '0.2 - 0.5 ppm';
 
     if (paramName.contains('البكتيريا') || paramName.contains('TPC')) return 'خالية تماماً';
@@ -637,97 +665,77 @@ class FinalProductReportPdfGenerator {
     pw.Font ttfBold, {
     required String title,
     required bool isMicro,
+    String? qsApprovedBy,
+    DateTime? qsApprovedAt,
     Uint8List? inspectorSignatureBytes,
+    Uint8List? qsSignatureBytes,
     Uint8List? qmSignatureBytes,
     Uint8List? gmSignatureBytes,
     Uint8List? rejectedSignatureBytes,
   }) {
     String sampleTakerName = log.sampleTaker ?? 'صلاح الجابري';
-    // المرحلة الأولى (اعتماد مبدئي بدون الميكروبيولوجي)
-    bool isQmDone = log.approvalStatus == 'Approved' ||
-        log.approvalStatus == 'Pending_GM' ||
-        ApprovalStatus.isMicroStage(log.approvalStatus) ||
-        (log.stage1QmApprovedBy ?? log.qmApprovedBy ?? '').isNotEmpty;
-    bool isGmDone = log.approvalStatus == 'Approved' ||
-        log.approvalStatus == 'Awaiting_Micro_Results' ||
-        log.approvalStatus == 'Pending_Micro_GM' ||
-        (log.stage1GmApprovedBy ?? log.gmApprovedBy ?? '').isNotEmpty;
-
-    final isQmRejected = !ApprovalStatus.isMicroRejected(log.approvalStatus) &&
-        ApprovalStatus.rejectedByQualityManager(
-          rejectedBy: log.rejectedBy,
-          gmDecisionBy: log.gmDecisionBy,
-          status: log.approvalStatus,
-        );
-    final isGmRejected = !ApprovalStatus.isMicroRejected(log.approvalStatus) &&
-        ApprovalStatus.rejectedByFactoryManager(
-          rejectedBy: log.rejectedBy,
-          gmDecisionBy: log.gmDecisionBy,
-          status: log.approvalStatus,
-        );
-    final wasQmApproved = ApprovalStatus.wasApprovedByQmPriorToGmRejection(
-      qmApprovedBy: log.qmApprovedBy,
-      microQmApprovedBy: log.microQmApprovedBy,
-      rejectedBy: log.rejectedBy,
-      gmDecisionBy: log.gmDecisionBy,
-      status: log.approvalStatus,
-    );
-    final wasQmRejected = ApprovalStatus.wasRejectedByQmPriorToGmRejection(
-      rejectedBy: log.rejectedBy,
-      gmDecisionBy: log.gmDecisionBy,
-      status: log.approvalStatus,
-    );
-
     final isClosed = log.approvalStatus == 'Closed';
+    final isQsRejected = (!isMicro && ApprovalStatus.isMicroRejected(log.approvalStatus))
+        ? false
+        : ApprovalStatus.rejectedByQualitySupervisor(
+            rejectedBy: log.rejectedBy,
+            status: log.approvalStatus,
+          );
+    final isQmRejected = (!isMicro && ApprovalStatus.isMicroRejected(log.approvalStatus))
+        ? false
+        : ApprovalStatus.rejectedByQualityManager(
+            rejectedBy: log.rejectedBy,
+            gmDecisionBy: log.gmDecisionBy,
+            status: log.approvalStatus,
+          );
+
+    final isQsDone = !isQsRejected && ((qsApprovedBy != null && qsApprovedBy.isNotEmpty) ||
+        log.approvalStatus == 'Pending_QM' ||
+        log.approvalStatus == 'Approved' ||
+        isClosed ||
+        ApprovalStatus.isMicroStage(log.approvalStatus));
+
+    bool isQmDone = log.approvalStatus == 'Approved' ||
+        isClosed ||
+        log.approvalStatus == 'Awaiting_Micro_Results' ||
+        (log.stage1QmApprovedBy ?? log.qmApprovedBy ?? '').isNotEmpty;
+
+    String qsName = isQsRejected
+        ? (log.rejectedBy ?? 'مشرف الجودة')
+        : (qsApprovedBy ?? (isQsDone ? 'مشرف الجودة' : '________________'));
+
     String qmName = isClosed
         ? (log.qmApprovedBy ?? log.microQmApprovedBy ?? 'حمود يسر')
-        : (log.qmApprovedBy ?? (isQmDone || wasQmApproved ? 'حمود يسر' : '________________'));
-    String gmName = isClosed
-        ? (log.gmDecisionBy ?? log.gmApprovedBy ?? log.microGmApprovedBy ?? 'خالد العمري')
-        : (log.gmApprovedBy ?? (isGmDone ? 'خالد العمري' : '________________'));
+        : (log.qmApprovedBy ?? (isQmDone ? 'حمود يسر' : '________________'));
 
-    if (!isClosed && (isQmRejected || wasQmRejected)) {
+    if (!isClosed && isQmRejected) {
       qmName = log.rejectedBy ?? 'مدير الجودة';
-    }
-    if (!isClosed && isGmRejected) {
-      gmName = log.gmDecisionBy ?? log.rejectedBy ?? 'مدير المصنع';
     }
 
     DateTime? effectiveQmDate = log.qmApprovedAt;
-    DateTime? effectiveGmDate = log.gmApprovedAt;
     String entryDate = DateFormat('yyyy/MM/dd').format(log.createdAt);
 
     if (isMicro) {
       sampleTakerName = log.microEnteredBy ?? sampleTakerName;
-      isQmDone = log.approvalStatus == 'Approved' || log.approvalStatus == 'Pending_Micro_GM';
-      isGmDone = log.approvalStatus == 'Approved';
+      isQmDone = log.approvalStatus == 'Approved' || isClosed;
       if (!isClosed) {
-        qmName = isQmRejected ? (log.rejectedBy ?? 'مدير الجودة') : (log.microQmApprovedBy ?? (isQmDone || wasQmApproved ? 'حمود يسر' : '________________'));
-        gmName = isGmRejected ? (log.gmDecisionBy ?? log.rejectedBy ?? 'مدير المصنع') : (log.microGmApprovedBy ?? (isGmDone ? 'خالد العمري' : '________________'));
+        qmName = isQmRejected ? (log.rejectedBy ?? 'مدير الجودة') : (log.microQmApprovedBy ?? (isQmDone ? 'حمود يسر' : '________________'));
       }
       effectiveQmDate = log.microQmApprovedAt ?? log.qmApprovedAt;
-      effectiveGmDate = log.microGmApprovedAt ?? log.gmApprovedAt;
       entryDate = log.microEnteredAt != null ? DateFormat('yyyy/MM/dd').format(log.microEnteredAt!) : entryDate;
     }
 
+    final qsDate = qsApprovedAt != null
+        ? DynamicReportPdfGenerator.formatArabicDate(qsApprovedAt)
+        : (isQsDone || isQsRejected ? 'معتمد' : '  /  / 2026م');
     final qmDate = isClosed
-        ? (effectiveQmDate != null ? DynamicReportPdfGenerator.formatArabicDate(effectiveQmDate) : 'معتمد سابقاً')
-        : (effectiveQmDate != null ? DynamicReportPdfGenerator.formatArabicDate(effectiveQmDate) : (isQmDone || wasQmApproved || isQmRejected ? 'معتمد' : '  /  / 2026م'));
-    final gmDate = isClosed
-        ? (effectiveGmDate != null ? DynamicReportPdfGenerator.formatArabicDate(effectiveGmDate) : 'معتمد بعد إجراء تصحيحي')
-        : (effectiveGmDate != null ? DynamicReportPdfGenerator.formatArabicDate(effectiveGmDate) : (isGmDone || isGmRejected ? 'معتمد' : '  /  / 2026م'));
+        ? (effectiveQmDate != null ? DynamicReportPdfGenerator.formatArabicDate(effectiveQmDate) : 'معتمد بعد إجراء تصحيحي')
+        : (effectiveQmDate != null ? DynamicReportPdfGenerator.formatArabicDate(effectiveQmDate) : (isQmDone || isQmRejected ? 'معتمد' : '  /  / 2026م'));
 
-    final gmStatusText = isClosed
-        ? 'معتمد بعد إجراء تصحيحي'
-        : (isGmRejected ? 'مرفوض' : (isGmDone ? 'معتمد' : 'بانتظار الاعتماد'));
-
+    final qsStatusText = isQsRejected ? 'مرفوض' : (isQsDone ? 'معتمد' : 'بانتظار الاعتماد');
     final qmStatusText = isClosed
-        ? 'مرفوض بإجراء تصحيحي'
-        : ((isQmRejected || wasQmRejected)
-            ? 'مرفوض'
-            : (wasQmApproved || isGmRejected
-                ? 'معتمد سابقاً (أُلغي برفض الإدارة)'
-                : (isQmDone ? 'معتمد' : 'بانتظار الاعتماد')));
+        ? 'معتمد بعد إجراء تصحيحي'
+        : (isQmRejected ? 'مرفوض' : (isQmDone ? 'معتمد' : 'بانتظار الاعتماد'));
     const inspectorStatusText = 'مكتمل ومُرسل';
 
     return pw.Column(
@@ -746,33 +754,32 @@ class FinalProductReportPdfGenerator {
             pw.TableRow(
               decoration: const pw.BoxDecoration(color: _headerLightBlue),
               children: [
-                _buildHeaderCell('اعتماد مدير المصنع', ttfBold),
-                _buildHeaderCell('مدير الجودة', ttfBold),
+                _buildHeaderCell('اعتماد مدير الجودة', ttfBold),
+                _buildHeaderCell('اعتماد مشرف الجودة', ttfBold),
                 _buildHeaderCell('منفذ الفحص', ttfBold),
               ],
             ),
             pw.TableRow(
               children: [
                 _buildSignatureCell(
-                  rawName: gmName,
-                  statusText: gmStatusText,
-                  date: 'التاريخ: $gmDate',
-                  ttf: ttf,
-                  ttfBold: ttfBold,
-                  signatureBytes: isGmRejected ? rejectedSignatureBytes : (isClosed || isGmDone ? gmSignatureBytes : null),
-                  isRejected: isGmRejected,
-                  isApproved: (isClosed || isGmDone) && !isGmRejected,
-                ),
-                _buildSignatureCell(
                   rawName: qmName,
                   statusText: qmStatusText,
                   date: 'التاريخ: $qmDate',
                   ttf: ttf,
                   ttfBold: ttfBold,
-                  signatureBytes: (isQmRejected || wasQmRejected) ? rejectedSignatureBytes : ((isClosed || isQmDone || wasQmApproved) ? qmSignatureBytes : null),
-                  isRejected: (isQmRejected || wasQmRejected),
-                  isApproved: isQmDone && !isClosed && !(isQmRejected || wasQmRejected) && !wasQmApproved && !isGmRejected,
-                  isVoided: isClosed || wasQmApproved || isGmRejected,
+                  signatureBytes: (isQmRejected && !isClosed) ? rejectedSignatureBytes : ((isClosed || isQmDone) ? qmSignatureBytes : null),
+                  isRejected: isQmRejected && !isClosed,
+                  isApproved: (isClosed || isQmDone) && !(isQmRejected && !isClosed),
+                ),
+                _buildSignatureCell(
+                  rawName: qsName,
+                  statusText: qsStatusText,
+                  date: 'التاريخ: $qsDate',
+                  ttf: ttf,
+                  ttfBold: ttfBold,
+                  signatureBytes: isQsRejected ? rejectedSignatureBytes : (isQsDone ? qsSignatureBytes : null),
+                  isRejected: isQsRejected,
+                  isApproved: isQsDone,
                 ),
                 _buildSignatureCell(
                   rawName: sampleTakerName,

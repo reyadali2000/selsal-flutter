@@ -24,6 +24,7 @@ class FinalProductController extends GetxController {
   );
   final bottleSizeController = TextEditingController(text: '330 مل');
   var selectedBottleSize = '330 مل'.obs;
+  var selectedBottleSizes = <String>[].obs;
   final batchNumberController = TextEditingController();
   final productionDateController = TextEditingController();
   final samplingTimeController = TextEditingController();
@@ -216,20 +217,19 @@ class FinalProductController extends GetxController {
       selectedShiftObj.value ??= shifts.first;
     }
     if (products.isNotEmpty) {
-      // العبوة المختارة يجب أن تنتمي لمصنع المستخدم المقيّد
-      final needsResetProduct =
-          selectedProductObj.value == null ||
-          (userBranchId != null &&
-              userBranchId > 0 &&
-              selectedProductObj.value!.branchId != userBranchId);
-      if (needsResetProduct) {
-        selectedProductObj.value = products.first;
+      // الاحتفاظ بالعبوات المختارة التي تنتمي لمصنع المستخدم المقيّد فقط
+      final validNames = products.map((p) => p.name).toSet();
+      selectedBottleSizes.assignAll(
+        selectedBottleSizes.where((name) => validNames.contains(name)),
+      );
+      if (selectedBottleSizes.isEmpty) {
+        selectedBottleSizes.assignAll([products.first.name]);
       }
+      _syncBottleSelection();
       productNameController.text = fixedProductName;
-      selectedBottleSize.value = selectedProductObj.value!.name;
-      bottleSizeController.text = selectedProductObj.value!.name;
     } else {
       // لا توجد عبوات مخصصة لمصنع هذا المستخدم — إعادة الضبط
+      selectedBottleSizes.clear();
       selectedProductObj.value = null;
       selectedBottleSize.value = '';
       bottleSizeController.text = '';
@@ -314,15 +314,33 @@ class FinalProductController extends GetxController {
     }
   }
 
-  void selectBottleSize(String size) {
-    selectedBottleSize.value = size;
-    bottleSizeController.text = size;
-    // مزامنة العبوة المختارة لتطبيق ارتباطها بالمصنع ومعاييرها الخاصة
-    final match = products.firstWhereOrNull((p) => p.name == size);
+  void _syncBottleSelection() {
+    final joined = selectedBottleSizes.join('، ');
+    selectedBottleSize.value = joined;
+    bottleSizeController.text = joined;
+    final match = products.firstWhereOrNull(
+      (p) => selectedBottleSizes.contains(p.name),
+    );
     if (match != null) {
       selectedProductObj.value = match;
       _applyProductStandards();
+    } else {
+      selectedProductObj.value = null;
     }
+  }
+
+  void toggleBottleSize(String size) {
+    if (selectedBottleSizes.contains(size)) {
+      selectedBottleSizes.remove(size);
+    } else {
+      selectedBottleSizes.add(size);
+    }
+    _syncBottleSelection();
+  }
+
+  void selectBottleSize(String size) {
+    selectedBottleSizes.assignAll([size]);
+    _syncBottleSelection();
   }
 
   void selectSamplingLocation(String loc) {
@@ -484,7 +502,7 @@ class FinalProductController extends GetxController {
       }
     }
 
-    final status = isDraft ? 'Draft' : 'Pending_QM';
+    final status = isDraft ? 'Draft' : 'Pending_QS';
     final isCompliant = isCompliantDecision.value;
 
     // هل توجد معايير ميكروبيولوجية غير مُعبَّأة؟ → تُكمل لاحقاً (مرحلة ثانية)
@@ -621,7 +639,7 @@ class FinalProductController extends GetxController {
               'قام $creatorName برفع تقرير فحص منتج نهائي للتشغيلة (${batchNumberController.text.trim()}) للاعتماد.',
           reportId: currentLogId,
           reportCategory: 'Final Product',
-          targetRole: 'QualityManager',
+          targetRole: 'QualitySupervisor',
         );
       }
 
@@ -630,8 +648,8 @@ class FinalProductController extends GetxController {
         isDraft
             ? 'تم حفظ المسودة بنجاح'
             : (hasPendingMicro
-                ? 'تم رفع التقرير وهو بانتظار اعتماد مدير الجودة. ملاحظة: الفحوصات الميكروبيولوجية تُكمل لاحقاً وستتطلب جولة اعتماد ثانية.'
-                : 'تم رفع تقرير فحص المنتج النهائي بنجاح وهو بانتظار اعتماد مدير الجودة (حمود يسر)'),
+                ? 'تم رفع التقرير وهو بانتظار اعتماد مشرف الجودة. ملاحظة: الفحوصات الميكروبيولوجية تُكمل لاحقاً وستتطلب جولة اعتماد ثانية.'
+                : 'تم رفع تقرير فحص المنتج النهائي بنجاح وهو بانتظار اعتماد مشرف الجودة'),
         backgroundColor: isDraft ? Colors.blue.shade700 : Colors.green.shade600,
         colorText: Colors.white,
         snackPosition: SnackPosition.BOTTOM,
@@ -675,11 +693,18 @@ class FinalProductController extends GetxController {
     productNameController.text = (log.productName?.isNotEmpty == true)
         ? log.productName!
         : fixedProductName;
-    selectedBottleSize.value = log.bottleSize ?? '';
+    final rawBottle = (log.bottleSize ?? '').trim();
+    final parsedBottles = rawBottle
+        .split(RegExp(r'[،,]'))
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    selectedBottleSizes.assignAll(parsedBottles);
+    selectedBottleSize.value = selectedBottleSizes.join('، ');
     bottleSizeController.text = selectedBottleSize.value;
-    // مزامنة العبوة المحفوظة مع كائن المنتج المرتبط (لتطبيق ارتباط المصنع)
+    // مزامنة أول عبوة محفوظة مع كائن المنتج المرتبط (لتطبيق ارتباط المصنع)
     final savedProduct = products.firstWhereOrNull(
-      (p) => p.name == selectedBottleSize.value,
+      (p) => selectedBottleSizes.contains(p.name),
     );
     selectedProductObj.value = savedProduct;
     productionDateController.text =
@@ -762,6 +787,15 @@ class FinalProductController extends GetxController {
     notesController.clear();
     ncrNumberController.clear();
     productNameController.text = fixedProductName;
+    if (products.isNotEmpty) {
+      selectedBottleSizes.assignAll([products.first.name]);
+      _syncBottleSelection();
+    } else {
+      selectedBottleSizes.clear();
+      selectedProductObj.value = null;
+      selectedBottleSize.value = '';
+      bottleSizeController.text = '';
+    }
     isIsolated.value = false;
     isHoldIssued.value = false;
     isRejectIssued.value = false;

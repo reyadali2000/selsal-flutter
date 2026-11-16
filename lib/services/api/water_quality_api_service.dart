@@ -138,33 +138,35 @@ class WaterQualityApiService extends GetxService {
     String? microRejectionAction,
     int? rejectionCount,
   }) async {
-    final response = await _client.writeQueued(
-      'PUT',
-      '/WaterQuality/logs/$id/status',
-      body: {
-        'status': status,
-        'approvedBy': approvedBy,
-        'rejectionReason': rejectionReason,
-        if (rejectionCategory != null) 'rejectionCategory': rejectionCategory,
-        if (severityLevel != null) 'severityLevel': severityLevel,
-        if (rejectionNotes != null) 'rejectionNotes': rejectionNotes,
-        if (affectedProducts != null) 'affectedProducts': affectedProducts,
-        if (immediateAction != null) 'immediateAction': immediateAction,
-        'correctiveAction': correctiveAction,
-        'correctiveOwner': correctiveOwner,
-        'correctiveDueDate': correctiveDueDate,
-        'gmDecision': gmDecision,
-        'gmDecisionBy': gmDecisionBy,
-        'gmDecisionNotes': gmDecisionNotes,
-        if (rejectionCount != null) 'rejectionCount': rejectionCount,
-        if (microRejectionReason != null) 'microRejectionReason': microRejectionReason,
-        if (microRejectedBy != null) 'microRejectedBy': microRejectedBy,
-        if (microRejectionAction != null) 'microRejectionAction': microRejectionAction,
-      },
-      entityType: 'water_quality_status',
-      entityId: id,
+    final response = await updateStatusWithResponse(
+      id,
+      status,
+      approvedBy: approvedBy,
+      rejectionReason: rejectionReason,
+      rejectionCategory: rejectionCategory,
+      severityLevel: severityLevel,
+      rejectionNotes: rejectionNotes,
+      affectedProducts: affectedProducts,
+      immediateAction: immediateAction,
+      correctiveAction: correctiveAction,
+      correctiveOwner: correctiveOwner,
+      correctiveDueDate: correctiveDueDate,
+      gmDecision: gmDecision,
+      gmDecisionBy: gmDecisionBy,
+      gmDecisionNotes: gmDecisionNotes,
+      microRejectionReason: microRejectionReason,
+      microRejectedBy: microRejectedBy,
+      microRejectionAction: microRejectionAction,
+      rejectionCount: rejectionCount,
     );
-    return response.isSuccess;
+    if (!response.isSuccess) {
+      throw Exception(
+        response.message.isNotEmpty
+            ? response.message
+            : 'رفض الخادم تحديث حالة التقرير (${response.statusCode})',
+      );
+    }
+    return true;
   }
 
   /// حفظ نتائج الفحص الميكروبيولوجي (يدعم طابور المزامنة دون اتصال)
@@ -179,7 +181,14 @@ class WaterQualityApiService extends GetxService {
       entityType: 'water_quality_micro',
       entityId: id,
     );
-    return response.isSuccess;
+    if (!response.isSuccess) {
+      throw Exception(
+        response.message.isNotEmpty
+            ? response.message
+            : 'رفض الخادم حفظ نتائج الفحص الميكروبيولوجي (${response.statusCode})',
+      );
+    }
+    return true;
   }
 
   /// حذف تقرير فحص مياه (يدعم طابور المزامنة دون اتصال)

@@ -697,10 +697,16 @@ class HygieneReportDisplayView extends StatelessWidget {
         statusSubtitle = 'التقرير لم يتم رفعه للاعتماد بعد.';
         statusIcon = Icons.edit_note;
         break;
+      case 'Pending_QS':
+        bannerColor = const Color(0xFF00897B); // Teal
+        statusTitle = 'بانتظار اعتماد مشرف الجودة (Pending QS)';
+        statusSubtitle = 'تم إرسال التقرير وهو بانتظار مراجعة واعتماد مشرف الجودة.';
+        statusIcon = Icons.hourglass_top_rounded;
+        break;
       case 'Pending_QM':
         bannerColor = const Color(0xFFE65100); // Orange
         statusTitle = 'بانتظار اعتماد مدير الجودة (Pending QM)';
-        statusSubtitle = 'تم إرسال التقرير وهو بانتظار مراجعة واعتماد مدير الجودة (حمود يسر).';
+        statusSubtitle = 'تم اعتماد التقرير من مشرف الجودة وهو بانتظار الاعتماد النهائي لمدير الجودة (حمود يسر).';
         statusIcon = Icons.hourglass_top_rounded;
         break;
       case 'Pending_GM':
@@ -712,7 +718,7 @@ class HygieneReportDisplayView extends StatelessWidget {
       case 'Approved':
         bannerColor = const Color(0xFF2E7D32); // Green
         statusTitle = 'مُعتمد نهائياً (Approved)';
-        statusSubtitle = 'تم اعتماد التقرير رسمياً من جميع المستويات وهو مقفل وجاهز للطباعة.';
+        statusSubtitle = 'تم اعتماد التقرير رسمياً من مدير الجودة وهو مقفل وجاهز للطباعة.';
         statusIcon = Icons.check_circle;
         break;
       case 'Rejected':
@@ -755,7 +761,7 @@ class HygieneReportDisplayView extends StatelessWidget {
       case 'Closed':
         bannerColor = const Color(0xFF2E7D32); // Green
         statusTitle = 'معتمد بعد إجراء تصحيحي';
-        statusSubtitle = 'تم اعتماد الإجراء التصحيحي من مدير المصنع وإغلاق التقرير نهائياً.';
+        statusSubtitle = 'تم اعتماد الإجراء التصحيحي من مدير الجودة وإغلاق التقرير نهائياً.';
         statusIcon = Icons.task_alt;
         break;
       default:
@@ -838,8 +844,13 @@ class HygieneReportDisplayView extends StatelessWidget {
     return Obx(() {
       final status = controller.approvalStatus.value;
       final bool isClosed = status == 'Closed';
-      final isQmDone = status == 'Approved' || status == 'Pending_GM';
-      final isGmDone = status == 'Approved' || status == 'Closed';
+      final hasQs = (controller.qsApprovedBy.value ?? '').isNotEmpty;
+      final isQsRejected = ApprovalStatus.rejectedByQualitySupervisor(
+        rejectedBy: controller.rejectedBy.value,
+        status: status,
+      );
+      final isQsDone = !isQsRejected && (hasQs || status == 'Pending_QM' || status == 'Approved' || isClosed);
+      final isQmDone = status == 'Approved' || isClosed;
 
       // تحديد الجهة التي رفضت التقرير لعرض توقيعها باللون الأحمر
       final isQmRejected = ApprovalStatus.rejectedByQualityManager(
@@ -848,33 +859,16 @@ class HygieneReportDisplayView extends StatelessWidget {
         qmApprovedBy: controller.qmApprovedBy.value,
         status: status,
       );
-      final isGmRejected = ApprovalStatus.rejectedByFactoryManager(
-        rejectedBy: controller.rejectedBy.value,
-        gmDecisionBy: controller.gmDecisionBy.value,
-        qmApprovedBy: controller.qmApprovedBy.value,
-        status: status,
-      );
-      final wasQmApproved = ApprovalStatus.wasApprovedByQmPriorToGmRejection(
-        qmApprovedBy: controller.qmApprovedBy.value,
-        rejectedBy: controller.rejectedBy.value,
-        gmDecisionBy: controller.gmDecisionBy.value,
-        status: status,
-      );
-      final wasQmRejected = ApprovalStatus.wasRejectedByQmPriorToGmRejection(
-        rejectedBy: controller.rejectedBy.value,
-        gmDecisionBy: controller.gmDecisionBy.value,
-        status: status,
-      );
 
       final hasCorrectiveAction = (controller.correctiveAction.value ?? '').trim().isNotEmpty || controller.rejectionReason.value != null;
-      final isQmCorrective = hasCorrectiveAction && (status == 'Closed' || status == 'Pending_GM_Decision' || status == 'Rejected_By_GM');
+      final isQmCorrective = hasCorrectiveAction && (isClosed || status == 'Rejected_By_GM' || status == 'Rejected_Final');
 
+      final qsDate = controller.qsApprovedAt.value != null
+          ? DynamicReportPdfGenerator.formatArabicDate(controller.qsApprovedAt.value)
+          : (isQsDone ? 'معتمد' : (isQsRejected ? 'مرفوض' : 'لم يعتمد بعد'));
       final qmDate = controller.qmApprovedAt.value != null
           ? DynamicReportPdfGenerator.formatArabicDate(controller.qmApprovedAt.value)
-          : (isQmCorrective ? 'مرفوض بإجراء تصحيحي' : (isQmDone ? 'معتمد' : (isQmRejected ? 'مرفوض' : (wasQmApproved ? 'معتمد سابقاً' : 'لم يعتمد بعد'))));
-      final gmDate = controller.gmApprovedAt.value != null
-          ? DynamicReportPdfGenerator.formatArabicDate(controller.gmApprovedAt.value)
-          : (status == 'Closed' ? 'معتمد (إغلاق الإجراء)' : (isGmDone ? 'معتمد نهائياً' : (isGmRejected ? 'مرفوض' : 'لم يعتمد بعد')));
+          : (isClosed ? 'معتمد (إغلاق الإجراء)' : (isQmDone ? 'معتمد نهائياً' : (isQmRejected ? 'مرفوض' : 'لم يعتمد بعد')));
 
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -917,34 +911,31 @@ class HygieneReportDisplayView extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: _buildSignatureBoxUI(
-                    roleTitle: isQmCorrective
-                        ? 'مراجعة مدير الجودة (إجراء تصحيحي)'
-                        : (wasQmApproved ? 'اعتماد مدير الجودة (سابقاً)' : 'اعتماد مدير الجودة'),
-                    signerName: (isQmCorrective || isQmRejected || wasQmRejected)
-                        ? (controller.rejectedBy.value ?? controller.qmApprovedBy.value ?? 'أ. حمود يسر (مدير الجودة)')
-                        : controller.qmApprovedBy.value ?? (isQmDone || wasQmApproved ? 'حمود يسر (مدير الجودة)' : 'بانتظار الاعتماد'),
-                    dateStr: qmDate,
-                    isApproved: isQmDone && !isQmCorrective && !wasQmRejected,
-                    isRejected: (isQmRejected || wasQmRejected || isQmCorrective) && !isClosed,
-                    isVoided: isClosed || wasQmApproved,
-                    signatureBytes: (isQmCorrective || isQmRejected || wasQmRejected)
-                        ? (controller.rejectedSignatureBytes.value ?? controller.qmSignatureBytes.value)
-                        : ((isQmDone || wasQmApproved) ? controller.qmSignatureBytes.value : null),
+                    roleTitle: 'اعتماد مشرف الجودة',
+                    signerName: isQsRejected
+                        ? (controller.rejectedBy.value ?? 'مشرف الجودة')
+                        : (controller.qsApprovedBy.value ?? (isQsDone ? 'مشرف الجودة' : 'بانتظار الاعتماد')),
+                    dateStr: qsDate,
+                    isApproved: isQsDone,
+                    isRejected: isQsRejected,
+                    signatureBytes: isQsRejected
+                        ? controller.rejectedSignatureBytes.value
+                        : (isQsDone ? controller.qsSignatureBytes.value : null),
                   ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: _buildSignatureBoxUI(
-                    roleTitle: status == 'Closed' ? 'اعتماد مدير المصنع (إغلاق الإجراء)' : 'اعتماد مدير المصنع',
-                    signerName: isGmRejected
-                        ? (controller.gmDecisionBy.value ?? controller.rejectedBy.value ?? 'مدير المصنع')
-                        : controller.gmApprovedBy.value ?? (isGmDone ? (controller.gmDecisionBy.value ?? 'خالد العمري (مدير المصنع)') : 'بانتظار الاعتماد'),
-                    dateStr: gmDate,
-                    isApproved: isGmDone,
-                    isRejected: isGmRejected,
-                    signatureBytes: isGmRejected
-                        ? controller.rejectedSignatureBytes.value
-                        : (isGmDone ? controller.gmSignatureBytes.value : null),
+                    roleTitle: isClosed ? 'اعتماد مدير الجودة (إغلاق الإجراء)' : 'اعتماد مدير الجودة',
+                    signerName: isQmRejected
+                        ? (controller.rejectedBy.value ?? controller.qmApprovedBy.value ?? 'أ. حمود يسر (مدير الجودة)')
+                        : controller.qmApprovedBy.value ?? (isQmDone ? 'حمود يسر (مدير الجودة)' : 'بانتظار الاعتماد'),
+                    dateStr: qmDate,
+                    isApproved: isQmDone,
+                    isRejected: isQmRejected || (isQmCorrective && !isClosed),
+                    signatureBytes: (isQmRejected || (isQmCorrective && !isClosed))
+                        ? (controller.rejectedSignatureBytes.value ?? controller.qmSignatureBytes.value)
+                        : (isQmDone ? controller.qmSignatureBytes.value : null),
                   ),
                 ),
               ],
@@ -1140,14 +1131,53 @@ class HygieneReportDisplayView extends StatelessWidget {
     }
 
     final session = UserSessionService.to;
+    if (status == 'Pending_QS') {
+      if (session.canApproveQSupervisor && session.canApproveBranchData(controller.reportBranchId)) {
+        return Row(
+          children: [
+            Expanded(
+              child: AppButton.primary(
+                label: 'اعتماد مشرف الجودة',
+                icon: Icons.check_circle_outline,
+                color: const Color(0xFF00897B),
+                onPressed: () => _confirmQualitySupervisorApproval(context),
+              ),
+            ),
+            if (session.canRejectReports) ...[
+              const SizedBox(width: 12),
+              Expanded(
+                child: AppButton.outlined(
+                  label: 'رفض / إعادة للتعديل',
+                  icon: Icons.cancel_outlined,
+                  foregroundColor: Colors.redAccent,
+                  color: Colors.redAccent,
+                  onPressed: () => _showRejectDialog(context),
+                ),
+              ),
+            ],
+          ],
+        );
+      } else if (session.canApproveQSupervisor && !session.canApproveBranchData(controller.reportBranchId)) {
+        return _buildRolePromptCard(
+          prompt: 'هذا التقرير يتبع لـ (${controller.branchName})، بينما حسابك مقيد بفرع آخر. لا تملك صلاحية اعتماده.',
+          targetRole: UserRole.qualitySupervisor,
+        );
+      } else {
+        return _buildRolePromptCard(
+          prompt: 'التقرير بانتظار اعتماد مشرف الجودة. حسابك الحالي لا يمتلك صلاحية اعتماد مشرف الجودة لهذا التقرير.',
+          targetRole: UserRole.qualitySupervisor,
+        );
+      }
+    }
+
     if (status == 'Pending_QM') {
       if (session.canApproveQM && session.canApproveBranchData(controller.reportBranchId)) {
         return Row(
           children: [
             Expanded(
               child: AppButton.primary(
-                label: 'اعتماد مدير الجودة',
-                icon: Icons.check_circle_outline,
+                label: 'الاعتماد النهائي (مدير الجودة)',
+                icon: Icons.verified,
                 color: const Color(0xFF2E7D32),
                 onPressed: () => _confirmQualityManagerApproval(context),
               ),
@@ -1173,47 +1203,8 @@ class HygieneReportDisplayView extends StatelessWidget {
         );
       } else {
         return _buildRolePromptCard(
-          prompt: 'التقرير بانتظار اعتماد مدير الجودة. حسابك الحالي لا يمتلك صلاحية اعتماد مدير الجودة لهذا التقرير.',
+          prompt: 'التقرير بانتظار الاعتماد النهائي من مدير الجودة. حسابك الحالي لا يمتلك صلاحية اعتماد مدير الجودة لهذا التقرير.',
           targetRole: UserRole.qualityManager,
-        );
-      }
-    }
-
-    if (status == 'Pending_GM') {
-      if (session.canApproveGM && session.canApproveBranchData(controller.reportBranchId)) {
-        return Row(
-          children: [
-            Expanded(
-              child: AppButton.primary(
-                label: 'اعتماد مدير المصنع',
-                icon: Icons.verified,
-                color: const Color(0xFF6A1B9A),
-                onPressed: () => _confirmFactoryManagerApproval(context),
-              ),
-            ),
-            if (session.canRejectReports) ...[
-              const SizedBox(width: 12),
-              Expanded(
-                child: AppButton.outlined(
-                  label: 'رفض التقرير',
-                  icon: Icons.cancel_outlined,
-                  foregroundColor: Colors.redAccent,
-                  color: Colors.redAccent,
-                  onPressed: () => _showRejectDialog(context),
-                ),
-              ),
-            ],
-          ],
-        );
-      } else if (session.canApproveGM && !session.canApproveBranchData(controller.reportBranchId)) {
-        return _buildRolePromptCard(
-          prompt: 'هذا التقرير يتبع لـ (${controller.branchName})، بينما حسابك مسند إلى (${session.assignedBranchName}). لا تملك صلاحية اعتماد تقارير مصنع آخر.',
-          targetRole: UserRole.factoryManager,
-        );
-      } else {
-        return _buildRolePromptCard(
-          prompt: 'التقرير بانتظار اعتماد مدير المصنع. حسابك الحالي لا يمتلك صلاحية اعتماد مدير المصنع.',
-          targetRole: UserRole.factoryManager,
         );
       }
     }
@@ -1318,9 +1309,9 @@ class HygieneReportDisplayView extends StatelessWidget {
       correctiveOwner: controller.correctiveOwner.value ?? 'غير محدد',
       severity: controller.severityLevel.value,
       decisionTitle: isQmStage
-          ? 'قرار مدير الجودة على الإجراء التصحيحي'
+          ? 'القرار النهائي لمدير الجودة على الإجراء التصحيحي'
           : 'القرار النهائي لمدير المصنع على الإجراء التصحيحي',
-      isFinalStage: !isQmStage,
+      isFinalStage: true,
       rejectionCount: controller.rejectionCount.value,
     );
 
@@ -1363,27 +1354,27 @@ class HygieneReportDisplayView extends StatelessWidget {
     );
   }
 
-  void _confirmQualityManagerApproval(BuildContext context) {
+  void _confirmQualitySupervisorApproval(BuildContext context) {
     AppDialog.confirm(
       context: context,
-      title: 'اعتماد مدير الجودة',
-      message: 'هل أنت متأكد من مراجعة واعتماد هذا التقرير؟ سيتم رفعه لمدير المصنع للاعتماد النهائي.',
+      title: 'اعتماد مشرف الجودة',
+      message: 'هل أنت متأكد من مراجعة واعتماد هذا التقرير؟ سيتم رفعه لمدير الجودة للاعتماد النهائي.',
       confirmLabel: 'تأكيد الاعتماد',
       cancelLabel: 'إلغاء',
-      confirmColor: const Color(0xFF2E7D32),
-      onConfirm: () => controller.approveByQualityManager(),
+      confirmColor: const Color(0xFF00897B),
+      onConfirm: () => controller.approveByQualitySupervisor(),
     );
   }
 
-  void _confirmFactoryManagerApproval(BuildContext context) {
+  void _confirmQualityManagerApproval(BuildContext context) {
     AppDialog.confirm(
       context: context,
-      title: 'الاعتماد النهائي',
+      title: 'الاعتماد النهائي (مدير الجودة)',
       message: 'هل أنت متأكد من الاعتماد النهائي لهذا التقرير؟ سيصبح مقفلاً ومعتمداً رسمياً.',
-      confirmLabel: 'تأكيد الاعتماد',
+      confirmLabel: 'تأكيد الاعتماد النهائي',
       cancelLabel: 'إلغاء',
-      confirmColor: const Color(0xFF6A1B9A),
-      onConfirm: () => controller.approveByFactoryManager(),
+      confirmColor: const Color(0xFF2E7D32),
+      onConfirm: () => controller.approveByQualityManager(),
     );
   }
 

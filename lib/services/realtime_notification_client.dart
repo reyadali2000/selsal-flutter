@@ -95,13 +95,15 @@ class RealtimeNotificationClient extends GetxService {
       final branchId = session?.assignedBranchId ?? 0;
       final username = session?.currentUserName.value ?? '';
 
+      final token = Get.isRegistered<ApiClient>() ? ApiClient.to.token : null;
       final wsUri = Uri.parse('$base/ws/notifications').replace(queryParameters: {
         'role': role,
         'branchId': branchId.toString(),
         'username': username,
+        if (token != null && token.isNotEmpty) 'access_token': token,
       });
 
-      debugPrint('[RealtimeNotifications] Connecting to $wsUri ...');
+      debugPrint('[RealtimeNotifications] Connecting to $base/ws/notifications (role=$role, branch=$branchId) ...');
       _socket = await WebSocket.connect(wsUri.toString()).timeout(const Duration(seconds: 10));
       isConnected.value = true;
       debugPrint('[RealtimeNotifications] Connected successfully to Realtime Notification Hub!');

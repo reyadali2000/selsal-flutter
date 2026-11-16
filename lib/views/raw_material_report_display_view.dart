@@ -709,6 +709,7 @@ class RawMaterialReportDisplayView extends StatelessWidget {
     final isGmRejected = ApprovalStatus.rejectedByFactoryManager(
       rejectedBy: report.rejectedBy,
       gmDecisionBy: report.gmDecisionBy,
+      qmApprovedBy: report.qmApprovedBy,
       status: status,
     );
     final wasQmApproved = ApprovalStatus.wasApprovedByQmPriorToGmRejection(
@@ -717,8 +718,7 @@ class RawMaterialReportDisplayView extends StatelessWidget {
       gmDecisionBy: report.gmDecisionBy,
       status: status,
     );
-    final bool isRejectorGm = (report.gmDecisionBy != null && report.gmDecisionBy == report.rejectedBy) ||
-        (report.rejectedBy != null && (report.rejectedBy!.contains('مدير المصنع') || report.rejectedBy!.contains('العمري')));
+    final bool isRejectorGm = isGmRejected;
 
     final qsDate = isQsRejected
         ? 'مرفوض'
@@ -1584,6 +1584,7 @@ class RawMaterialReportDisplayView extends StatelessWidget {
       final isGmRejected = ApprovalStatus.rejectedByFactoryManager(
         rejectedBy: report.rejectedBy,
         gmDecisionBy: report.gmDecisionBy,
+        qmApprovedBy: report.qmApprovedBy,
         status: status,
       );
       final wasQmApproved = ApprovalStatus.wasApprovedByQmPriorToGmRejection(

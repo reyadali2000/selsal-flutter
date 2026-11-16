@@ -457,7 +457,7 @@ class RawWaterEntryController extends GetxController {
       batchNumber: batchNumberController.text.trim(),
       isCompliant: isAllCompliant.value,
       generalNotes: notesController.text.trim(),
-      approvalStatus: isDraft ? 'Draft' : 'Pending_QM', // Pending Quality Manager
+      approvalStatus: isDraft ? 'Draft' : 'Pending_QS', // Pending Quality Supervisor
       waterSource: waterSourceController.text.trim(),
       wellNumber: wellNumberController.text.trim(),
       sampleTaker: takerName,
@@ -539,10 +539,10 @@ class RawWaterEntryController extends GetxController {
         if (Get.isRegistered<NotificationService>()) {
           await NotificationService.to.sendNotification(
             title: 'تقرير فحص مياه خام بانتظار الاعتماد',
-            body: 'تم رفع تقرير عينة رقم (${log.batchNumber}) بواسطة $takerName وبانتظار اعتماد مدير الجودة.',
+            body: 'تم رفع تقرير عينة رقم (${log.batchNumber}) بواسطة $takerName وبانتظار اعتماد مشرف الجودة.',
             reportId: currentLogId ?? log.id,
             reportCategory: 'Raw Water',
-            targetRole: 'QualityManager',
+            targetRole: 'QualitySupervisor',
             branchId: log.branchId,
           );
         }
@@ -554,7 +554,7 @@ class RawWaterEntryController extends GetxController {
             ? 'تم حفظ التقرير كمسودة'
             : (hasPendingMicro
                 ? 'تم رفع التقرير للاعتماد. ملاحظة: الفحوصات الميكروبيولوجية تُكمل لاحقاً وستتطلب جولة اعتماد ثانية.'
-                : 'تم رفع التقرير للاعتماد بنجاح إلى مدير الجودة'),
+                : 'تم رفع التقرير للاعتماد بنجاح إلى مشرف الجودة'),
         snackPosition: SnackPosition.TOP,
         backgroundColor: Colors.green.shade600,
         colorText: Colors.white,

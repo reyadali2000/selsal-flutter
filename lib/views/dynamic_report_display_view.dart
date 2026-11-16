@@ -171,6 +171,7 @@ class DynamicReportDisplayController extends GetxController {
         rec.createdBy,
       );
       newInspSig = await UserSignatureService.instance.getSignatureBytesForUser(
+        branchId: rec.branchId,
         userName: creatorName,
         userPosition: 'أخصائي الجودة / منفذ الفحص',
       );
@@ -186,15 +187,20 @@ class DynamicReportDisplayController extends GetxController {
                 .getCustomUserSignatureBytes(app.actedByUserId!);
           }
           if (latest == null &&
-              app.actedBy != null &&
-              app.actedBy!.isNotEmpty) {
+              (app.actedByUserId != null ||
+                  (app.actedBy != null && app.actedBy!.isNotEmpty))) {
             latest = await UserSignatureService.instance
                 .getSignatureBytesForUser(
-                  userName: app.actedBy!,
+                  userId: app.actedByUserId,
+                  branchId: rec.branchId,
+                  userName:
+                      (app.actedBy != null && app.actedBy!.isNotEmpty)
+                          ? app.actedBy!
+                          : 'مشرف الجودة',
                   userPosition: 'مشرف الجودة والرقابة',
                 );
           }
-          newQsSig = latest ?? app.signatureBytes;
+          newQsSig = app.signatureBytes ?? latest;
         }
         if (newQmSig == null &&
             (app.stepName?.contains('مدير الجودة') == true ||
@@ -207,15 +213,20 @@ class DynamicReportDisplayController extends GetxController {
                 .getCustomUserSignatureBytes(app.actedByUserId!);
           }
           if (latest == null &&
-              app.actedBy != null &&
-              app.actedBy!.isNotEmpty) {
+              (app.actedByUserId != null ||
+                  (app.actedBy != null && app.actedBy!.isNotEmpty))) {
             latest = await UserSignatureService.instance
                 .getSignatureBytesForUser(
-                  userName: app.actedBy!,
+                  userId: app.actedByUserId,
+                  branchId: rec.branchId,
+                  userName:
+                      (app.actedBy != null && app.actedBy!.isNotEmpty)
+                          ? app.actedBy!
+                          : 'مدير الجودة',
                   userPosition: 'مدير الجودة',
                 );
           }
-          newQmSig = latest ?? app.signatureBytes;
+          newQmSig = app.signatureBytes ?? latest;
         }
         if (newGmSig == null &&
             (app.stepName?.contains('المصنع') == true ||
@@ -227,15 +238,20 @@ class DynamicReportDisplayController extends GetxController {
                 .getCustomUserSignatureBytes(app.actedByUserId!);
           }
           if (latest == null &&
-              app.actedBy != null &&
-              app.actedBy!.isNotEmpty) {
+              (app.actedByUserId != null ||
+                  (app.actedBy != null && app.actedBy!.isNotEmpty))) {
             latest = await UserSignatureService.instance
                 .getSignatureBytesForUser(
-                  userName: app.actedBy!,
+                  userId: app.actedByUserId,
+                  branchId: rec.branchId,
+                  userName:
+                      (app.actedBy != null && app.actedBy!.isNotEmpty)
+                          ? app.actedBy!
+                          : 'مدير المصنع',
                   userPosition: 'مدير المصنع',
                 );
           }
-          newGmSig = latest ?? app.signatureBytes;
+          newGmSig = app.signatureBytes ?? latest;
         }
       }
 
@@ -256,31 +272,30 @@ class DynamicReportDisplayController extends GetxController {
           rec.approvalStatus == 'Pending_GM';
       final isGmDone = rec.approvalStatus == 'Approved' || isClosed;
 
-      if (newQsSig == null &&
-          isQsDone &&
-          rec.qsApprovedBy != null &&
-          rec.qsApprovedBy!.isNotEmpty) {
+      if (newQsSig == null && isQsDone) {
+        final qsName =
+            (rec.qsApprovedBy != null && rec.qsApprovedBy!.isNotEmpty)
+                ? rec.qsApprovedBy!
+                : 'مشرف الجودة';
         newQsSig = await UserSignatureService.instance.getSignatureBytesForUser(
-          userName: rec.qsApprovedBy!,
+          branchId: rec.branchId,
+          userName: qsName,
           userPosition: 'مشرف الجودة والرقابة',
         );
       }
       if (newQmSig == null && (isQmDone || isClosed)) {
-        final isGmRejector =
-            (rec.gmDecisionBy != null && rec.gmDecisionBy == rec.rejectedBy) ||
-            (rec.rejectedBy != null &&
-                (rec.rejectedBy!.contains('مدير المصنع') ||
-                    rec.rejectedBy!.contains('العمري'))) ||
-            ApprovalStatus.rejectedByFactoryManager(
-              rejectedBy: rec.rejectedBy,
-              gmDecisionBy: rec.gmDecisionBy,
-              status: rec.approvalStatus,
-            );
+        final isGmRejector = ApprovalStatus.rejectedByFactoryManager(
+          rejectedBy: rec.rejectedBy,
+          gmDecisionBy: rec.gmDecisionBy,
+          qmApprovedBy: rec.qmApprovedBy,
+          status: rec.approvalStatus,
+        );
         final qmUser =
             rec.qmApprovedBy ?? (!isGmRejector ? rec.rejectedBy : null);
         if (qmUser != null && qmUser.isNotEmpty) {
           newQmSig = await UserSignatureService.instance
               .getSignatureBytesForUser(
+                branchId: rec.branchId,
                 userName: qmUser,
                 userPosition: 'مدير توكيد ورقابة الجودة',
               );
@@ -291,6 +306,7 @@ class DynamicReportDisplayController extends GetxController {
         if (gmUser != null && gmUser.isNotEmpty) {
           newGmSig = await UserSignatureService.instance
               .getSignatureBytesForUser(
+                branchId: rec.branchId,
                 userName: gmUser,
                 userPosition: 'مدير مصنع وادي العين',
               );
@@ -310,15 +326,18 @@ class DynamicReportDisplayController extends GetxController {
           final isGmRejector = ApprovalStatus.rejectedByFactoryManager(
             rejectedBy: rec.rejectedBy,
             gmDecisionBy: rec.gmDecisionBy,
+            qmApprovedBy: rec.qmApprovedBy,
             status: rec.approvalStatus,
           );
           final isQsRejector = ApprovalStatus.rejectedByQualitySupervisor(
             rejectedBy: rec.rejectedBy,
             qsApprovedBy: rec.qsApprovedBy,
+            qmApprovedBy: rec.qmApprovedBy,
             status: rec.approvalStatus,
           );
           newRejSig = await UserSignatureService.instance
               .getSignatureBytesForUser(
+                branchId: rec.branchId,
                 userName: rejector,
                 userPosition:
                     isGmRejector
@@ -405,7 +424,7 @@ class DynamicReportDisplayController extends GetxController {
 
     isProcessingAction.value = true;
     try {
-      await DynamicReportsApiService.to.addApproval(
+      final res = await DynamicReportsApiService.to.addApproval(
         recordId: recordId,
         approvalStatus: 'Pending_QM',
         actorUserId: userId,
@@ -414,6 +433,7 @@ class DynamicReportDisplayController extends GetxController {
       );
 
       await loadData();
+      if (_handleOfflineQueuedApproval(res)) return;
 
       if (Get.isRegistered<NotificationService>()) {
         NotificationService.to.sendNotification(
@@ -426,6 +446,14 @@ class DynamicReportDisplayController extends GetxController {
           branchId: currentRecord.value?.branchId,
         );
       }
+
+      Get.snackbar(
+        'تم الاعتماد بنجاح',
+        'تمت مراجعة التقرير من قبل مشرف الجودة ورفعه لمدير الجودة',
+        backgroundColor: const Color(0xFF2E7D32),
+        colorText: Colors.white,
+        snackPosition: SnackPosition.TOP,
+      );
     } catch (e) {
       Get.snackbar(
         'خطأ',
@@ -489,7 +517,7 @@ class DynamicReportDisplayController extends GetxController {
 
     isProcessingAction.value = true;
     try {
-      await DynamicReportsApiService.to.addApproval(
+      final res = await DynamicReportsApiService.to.addApproval(
         recordId: recordId,
         approvalStatus: nextStatus,
         actorUserId: userId,
@@ -498,6 +526,7 @@ class DynamicReportDisplayController extends GetxController {
       );
 
       await loadData();
+      if (_handleOfflineQueuedApproval(res)) return;
 
       if (Get.isRegistered<NotificationService>()) {
         if (isSingleLevel) {
@@ -599,7 +628,7 @@ class DynamicReportDisplayController extends GetxController {
 
     isProcessingAction.value = true;
     try {
-      await DynamicReportsApiService.to.addApproval(
+      final res = await DynamicReportsApiService.to.addApproval(
         recordId: recordId,
         approvalStatus: 'Approved',
         actorUserId: userId,
@@ -608,6 +637,7 @@ class DynamicReportDisplayController extends GetxController {
       );
 
       await loadData();
+      if (_handleOfflineQueuedApproval(res)) return;
 
       if (Get.isRegistered<NotificationService>()) {
         NotificationService.to.sendNotification(
@@ -671,6 +701,17 @@ class DynamicReportDisplayController extends GetxController {
       return;
     }
 
+    final curSt = currentRecord.value?.approvalStatus ?? '';
+    if (ApprovalStatus.isFinal(curSt)) {
+      Get.snackbar(
+        'تنبيه',
+        'لا يمكن رفض التقرير بعد إغلاقه أو اعتماده النهائي (${ApprovalStatus.label(curSt)})',
+        backgroundColor: Colors.orange.shade800,
+        colorText: Colors.white,
+      );
+      return;
+    }
+
     final rejectorName =
         '${session.currentUserName.value} (${session.roleTitle})';
     final userId = session.currentUser.value?.id;
@@ -683,7 +724,10 @@ class DynamicReportDisplayController extends GetxController {
 
     if (payload.isDefinitive) {
       newCount = (curCount < 2) ? 2 : curCount + 1;
-      newStatus = isSingleLevel ? ApprovalStatus.rejectedFinal : ApprovalStatus.pendingGMDecision;
+      newStatus =
+          isSingleLevel
+              ? ApprovalStatus.rejectedFinal
+              : ApprovalStatus.pendingGMDecision;
     } else {
       newCount = (curCount == 0) ? 1 : curCount + 1;
       newStatus =
@@ -692,7 +736,7 @@ class DynamicReportDisplayController extends GetxController {
 
     isProcessingAction.value = true;
     try {
-      await DynamicReportsApiService.to.addApproval(
+      final res = await DynamicReportsApiService.to.addApproval(
         recordId: recordId,
         approvalStatus: newStatus,
         rejectionReason: payload.reason,
@@ -713,6 +757,7 @@ class DynamicReportDisplayController extends GetxController {
       );
 
       await loadData();
+      if (_handleOfflineQueuedApproval(res)) return;
 
       if (Get.isRegistered<NotificationService>()) {
         NotificationService.to.sendNotification(
@@ -793,7 +838,7 @@ class DynamicReportDisplayController extends GetxController {
 
     isProcessingAction.value = true;
     try {
-      await DynamicReportsApiService.to.addApproval(
+      final res = await DynamicReportsApiService.to.addApproval(
         recordId: recordId,
         approvalStatus: targetStatus,
         qmApprovedBy: qmName,
@@ -808,6 +853,7 @@ class DynamicReportDisplayController extends GetxController {
       );
 
       await loadData();
+      if (_handleOfflineQueuedApproval(res)) return;
 
       if (Get.isRegistered<NotificationService>()) {
         if (isSingleLevel) {
@@ -884,13 +930,16 @@ class DynamicReportDisplayController extends GetxController {
     final curCount = currentRecord.value?.rejectionCount ?? 0;
     final bool isDefinitive = curCount >= 1 || isSingleLevel;
     final int newCount = isDefinitive ? (curCount < 2 ? 2 : curCount + 1) : 1;
-    final targetStatus = isDefinitive
-        ? (isSingleLevel ? ApprovalStatus.rejectedFinal : ApprovalStatus.pendingGMDecision)
-        : 'Corrective_In_Progress';
+    final targetStatus =
+        isDefinitive
+            ? (isSingleLevel
+                ? ApprovalStatus.rejectedFinal
+                : ApprovalStatus.pendingGMDecision)
+            : 'Corrective_In_Progress';
 
     isProcessingAction.value = true;
     try {
-      await DynamicReportsApiService.to.addApproval(
+      final res = await DynamicReportsApiService.to.addApproval(
         recordId: recordId,
         approvalStatus: targetStatus,
         actorUserId: userId,
@@ -905,6 +954,7 @@ class DynamicReportDisplayController extends GetxController {
       );
 
       await loadData();
+      if (_handleOfflineQueuedApproval(res)) return;
 
       if (Get.isRegistered<NotificationService>()) {
         NotificationService.to.sendNotification(
@@ -922,14 +972,19 @@ class DynamicReportDisplayController extends GetxController {
                   : 'رفض $qmFull الإجراء التصحيحي لتقرير (${report.value?.name ?? ""}) سجل (#$recordId) وطلب تعديله: $notes',
           reportId: recordId,
           reportCategory: 'Dynamic Report',
-          targetRole: isDefinitive ? (isSingleLevel ? 'All' : 'FactoryManager') : 'QualitySpecialist',
+          targetRole:
+              isDefinitive
+                  ? (isSingleLevel ? 'All' : 'FactoryManager')
+                  : 'QualitySpecialist',
           branchId: currentRecord.value?.branchId,
         );
       }
 
       Get.snackbar(
         isDefinitive
-            ? (isSingleLevel ? 'تم الرفض النهائي وإغلاق التقرير' : 'رفض قاطع — تم الرفع لمدير المصنع')
+            ? (isSingleLevel
+                ? 'تم الرفض النهائي وإغلاق التقرير'
+                : 'رفض قاطع — تم الرفع لمدير المصنع')
             : 'تمت إعادة الإجراء التصحيحي للمسؤول (محاولة 1 من 2)',
         isDefinitive
             ? (isSingleLevel
@@ -977,7 +1032,7 @@ class DynamicReportDisplayController extends GetxController {
 
     isProcessingAction.value = true;
     try {
-      await DynamicReportsApiService.to.addApproval(
+      final res = await DynamicReportsApiService.to.addApproval(
         recordId: recordId,
         approvalStatus: 'Closed',
         gmApprovedBy: gmName,
@@ -992,6 +1047,7 @@ class DynamicReportDisplayController extends GetxController {
       );
 
       await loadData();
+      if (_handleOfflineQueuedApproval(res)) return;
 
       if (Get.isRegistered<NotificationService>()) {
         NotificationService.to.sendNotification(
@@ -1050,7 +1106,7 @@ class DynamicReportDisplayController extends GetxController {
 
     isProcessingAction.value = true;
     try {
-      await DynamicReportsApiService.to.addApproval(
+      final res = await DynamicReportsApiService.to.addApproval(
         recordId: recordId,
         approvalStatus: 'Rejected_By_GM',
         actorUserId: userId,
@@ -1065,6 +1121,7 @@ class DynamicReportDisplayController extends GetxController {
       );
 
       await loadData();
+      if (_handleOfflineQueuedApproval(res)) return;
 
       if (Get.isRegistered<NotificationService>()) {
         NotificationService.to.sendNotification(
@@ -1126,7 +1183,7 @@ class DynamicReportDisplayController extends GetxController {
               ? notes.trim()
               : (currentRecord.value?.correctiveAction ??
                   'تم إنجاز الإجراء التصحيحي');
-      await DynamicReportsApiService.to.addApproval(
+      final res = await DynamicReportsApiService.to.addApproval(
         recordId: recordId,
         approvalStatus: 'Pending_QM_Decision',
         actorUserId: userId,
@@ -1136,6 +1193,7 @@ class DynamicReportDisplayController extends GetxController {
       );
 
       await loadData();
+      if (_handleOfflineQueuedApproval(res)) return;
 
       if (Get.isRegistered<NotificationService>()) {
         NotificationService.to.sendNotification(
@@ -1166,6 +1224,19 @@ class DynamicReportDisplayController extends GetxController {
     } finally {
       isProcessingAction.value = false;
     }
+  }
+
+  bool _handleOfflineQueuedApproval(dynamic response) {
+    if (response?.wasQueuedOffline != true) return false;
+    Get.snackbar(
+      'تم الحفظ في طابور المزامنة',
+      'تم حفظ قرار الاعتماد محلياً في طابور المزامنة وسيتم تطبيقه وإشعار المعنيين فور عودة الاتصال بالخادم',
+      backgroundColor: Colors.blueGrey.shade800,
+      colorText: Colors.white,
+      snackPosition: SnackPosition.TOP,
+      duration: const Duration(seconds: 4),
+    );
+    return true;
   }
 }
 
@@ -1665,7 +1736,14 @@ class DynamicReportDisplayView extends StatelessWidget {
         if (rawVal.isEmpty) continue;
 
         final fType = field.fieldType.toLowerCase().trim();
-        if (['number', 'decimal', 'int', 'integer', 'float', 'double'].contains(fType)) {
+        if ([
+          'number',
+          'decimal',
+          'int',
+          'integer',
+          'float',
+          'double',
+        ].contains(fType)) {
           final numVal = double.tryParse(rawVal);
           if (numVal != null) {
             if ((field.minValue != null && numVal < field.minValue!) ||
@@ -1685,7 +1763,10 @@ class DynamicReportDisplayView extends StatelessWidget {
                   bool rowHasIssue = false;
                   row.forEach((k, v) {
                     final s = v?.toString().trim() ?? '';
-                    if (s == 'غير مطابق' || s == 'مرفوض' || s == 'غير صالح' || s == 'لا') {
+                    if (s == 'غير مطابق' ||
+                        s == 'مرفوض' ||
+                        s == 'غير صالح' ||
+                        s == 'لا') {
                       rowHasIssue = true;
                     }
                   });
@@ -1694,7 +1775,9 @@ class DynamicReportDisplayView extends StatelessWidget {
               }
             }
           } catch (_) {}
-        } else if (rawVal == 'غير مطابق' || rawVal == 'مرفوض' || rawVal == 'غير صالح') {
+        } else if (rawVal == 'غير مطابق' ||
+            rawVal == 'مرفوض' ||
+            rawVal == 'غير صالح') {
           nonCompliantItemsCount++;
           if (flaggedDetails.length < 3) {
             flaggedDetails.add('${field.label}: $rawVal');
@@ -1705,13 +1788,15 @@ class DynamicReportDisplayView extends StatelessWidget {
 
     final int totalIssues = outOfSpecCount + nonCompliantItemsCount;
     final int revisions = record.rejectionCount;
-    final bool hasCorrective = (record.correctiveAction ?? '').trim().isNotEmpty;
+    final bool hasCorrective =
+        (record.correctiveAction ?? '').trim().isNotEmpty;
 
-    final Color barColor = totalIssues > 0
-        ? const Color(0xFFE65100)
-        : (revisions > 0 || hasCorrective
-            ? const Color(0xFF1565C0)
-            : const Color(0xFF2E7D32));
+    final Color barColor =
+        totalIssues > 0
+            ? const Color(0xFFE65100)
+            : (revisions > 0 || hasCorrective
+                ? const Color(0xFF1565C0)
+                : const Color(0xFF2E7D32));
 
     return Container(
       width: double.infinity,
@@ -1854,12 +1939,12 @@ class DynamicReportDisplayView extends StatelessWidget {
       gmDecisionBy: record.gmDecisionBy,
       status: record.approvalStatus,
     );
-    final bool isRejectorGm =
-        (record.gmDecisionBy != null &&
-            record.gmDecisionBy == record.rejectedBy) ||
-        (record.rejectedBy != null &&
-            (record.rejectedBy!.contains('مدير المصنع') ||
-                record.rejectedBy!.contains('العمري')));
+    final bool isRejectorGm = ApprovalStatus.rejectedByFactoryManager(
+      rejectedBy: record.rejectedBy,
+      gmDecisionBy: record.gmDecisionBy,
+      qmApprovedBy: record.qmApprovedBy,
+      status: record.approvalStatus,
+    );
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -1976,7 +2061,9 @@ class DynamicReportDisplayView extends StatelessWidget {
                                   ? 'معتمد'
                                   : (isQmRejected ? 'مرفوض' : 'لم يعتمد بعد'))),
                   isApproved:
-                      endsAtQm ? (isQmDone || isClosed) : (isQmDone && !isClosed),
+                      endsAtQm
+                          ? (isQmDone || isClosed)
+                          : (isQmDone && !isClosed),
                   isRejected: (isQmRejected || wasQmRejected) && !isClosed,
                   isVoided: (!endsAtQm && isClosed) || wasQmApproved,
                   signatureBytes:
@@ -2717,7 +2804,8 @@ class DynamicReportDisplayView extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         FactoryManagerRejectionCard(
-          title: '${controller.report.value?.name ?? "تقرير"} (${record.effectiveRecordCode})',
+          title:
+              '${controller.report.value?.name ?? "تقرير"} (${record.effectiveRecordCode})',
           subtitle: record.effectiveBranchName,
           status: status,
           rejectionReason: record.rejectionReason,
@@ -2778,7 +2866,8 @@ class DynamicReportDisplayView extends StatelessWidget {
   ) async {
     final action = await CorrectiveActionSubmitDialog.show(
       Get.context!,
-      reportTitle: '${controller.report.value?.name ?? "تقرير"} (${record.effectiveRecordCode})',
+      reportTitle:
+          '${controller.report.value?.name ?? "تقرير"} (${record.effectiveRecordCode})',
       rejectionReason: record.rejectionReason ?? 'غير محدد',
       rejectedBy: record.rejectedBy,
       initialCorrectiveAction: record.correctiveAction,
@@ -2801,7 +2890,8 @@ class DynamicReportDisplayView extends StatelessWidget {
 
     final decision = await GmDecisionDialog.show(
       Get.context!,
-      reportTitle: '${controller.report.value?.name ?? "تقرير"} (${record.effectiveRecordCode})',
+      reportTitle:
+          '${controller.report.value?.name ?? "تقرير"} (${record.effectiveRecordCode})',
       correctiveAction: record.correctiveAction ?? 'غير محدد',
       correctiveOwner: record.correctiveOwner ?? 'غير محدد',
       severity: record.severityLevel,

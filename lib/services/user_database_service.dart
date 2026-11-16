@@ -115,7 +115,7 @@ class UserDatabaseService {
   /// إضافة مستخدم جديد إلى النظام (كلمة المرور تُخزَّن مشفرة)
   Future<int> createUser(UserModel user) async {
     final db = await _db;
-    final map = user.toMap();
+    final map = user.toMap(includePasswordHash: true);
     map.remove('id'); // SQLite generates ID automatically
     // custom_permissions خاص بالسيرفر ولا يوجد عمود مماثل في الجدول المحلي
     map.remove('custom_permissions');
@@ -168,6 +168,54 @@ class UserDatabaseService {
     await db.delete('Users', where: 'LOWER(username) = ?', whereArgs: [username]);
 
     await db.insert('Users', map);
+  }
+
+  /// مزامنة دليل الموقّعين المعتمدين في جدول Users المحلي دون المساس بكلمات المرور
+  Future<void> upsertSignerDirectory(List<Map<String, dynamic>> signers) async {
+    if (signers.isEmpty) return;
+    final db = await _db;
+
+    final branchRows = await db.query('Branches', columns: ['id']);
+    final validBranches = branchRows.map((b) => b['id'] as int).toSet();
+
+    for (final s in signers) {
+      final rawId = s['id'] ?? s['Id'];
+      final id = rawId is int ? rawId : int.tryParse(rawId?.toString() ?? '');
+      if (id == null || id <= 0) continue;
+
+      final rawBranch = s['branch_id'] ?? s['branchId'] ?? s['BranchId'];
+      int? branchId = rawBranch is int ? rawBranch : int.tryParse(rawBranch?.toString() ?? '');
+      if (branchId != null && !validBranches.contains(branchId)) {
+        branchId = null;
+      }
+
+      final fullName = (s['full_name'] ?? s['fullName'] ?? s['FullName'] ?? '').toString().trim();
+      var username = (s['username'] ?? s['Username'] ?? '').toString().trim().toLowerCase();
+      if (username.isEmpty) username = 'user_$id';
+      final role = (s['role'] ?? s['Role'] ?? 'QualitySpecialist').toString().trim();
+      final jobTitle = (s['job_title'] ?? s['jobTitle'] ?? s['JobTitle'])?.toString().trim();
+      final isActiveRaw = s['is_active'] ?? s['isActive'] ?? s['IsActive'] ?? 1;
+      final isActive = (isActiveRaw == true || isActiveRaw == 1 || isActiveRaw == '1') ? 1 : 0;
+
+      final rowMap = <String, dynamic>{
+        'branch_id': branchId,
+        'full_name': fullName.isNotEmpty ? fullName : username,
+        'username': username,
+        'role': role,
+        if (jobTitle != null && jobTitle.isNotEmpty) 'job_title': jobTitle,
+        'is_active': isActive,
+      };
+
+      final existing = await db.query('Users', columns: ['id'], where: 'id = ?', whereArgs: [id]);
+      if (existing.isNotEmpty) {
+        await db.update('Users', rowMap, where: 'id = ?', whereArgs: [id]);
+      } else {
+        await db.delete('Users', where: 'LOWER(username) = ?', whereArgs: [username]);
+        rowMap['id'] = id;
+        rowMap['created_at'] = DateTime.now().toIso8601String();
+        await db.insert('Users', rowMap);
+      }
+    }
   }
 
   /// إدراج صف مستخدم أدنى (Placeholder) إن لم يكن موجوداً محلياً،

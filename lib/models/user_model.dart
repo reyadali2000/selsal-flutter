@@ -56,7 +56,7 @@ class UserModel {
 
   IconData get roleIcon => defaultIconForRole(role);
 
-  Map<String, dynamic> toMap() {
+  Map<String, dynamic> toMap({bool includePasswordHash = false}) {
     return {
       'id': id,
       'branch_id': branchId,
@@ -65,7 +65,7 @@ class UserModel {
       'role': customRoleTitle ?? roleToString(role),
       'custom_permissions': customPermissions,
       'email': email?.trim(),
-      'password_hash': passwordHash,
+      if (includePasswordHash && passwordHash != null) 'password_hash': passwordHash,
       'phone': phone?.trim(),
       'job_title': jobTitle?.trim() ?? (customRoleTitle ?? defaultJobTitleForRole(role)),
       'is_active': isActive ? 1 : 0,

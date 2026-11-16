@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'realtime_notification_client.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -7,6 +8,7 @@ import '../models/user_model.dart';
 import '../models/role_model.dart';
 import '../constants/app_modules.dart';
 import 'notification_service.dart';
+import 'api/api_client.dart';
 import 'api/auth_api_service.dart';
 import 'roles_database_service.dart';
 import 'user_database_service.dart';
@@ -158,6 +160,9 @@ class UserSessionService extends GetxService {
     currentUserName.value = 'صلاح الجابري (مهندس الجودة)';
     activeBranchFilter.value = null; // إعادة ضبط فلتر المصنع
 
+    if (Get.isRegistered<ApiClient>()) {
+      await ApiClient.to.setToken(null);
+    }
     if (Get.isRegistered<RealtimeNotificationClient>()) {
       RealtimeNotificationClient.to.disconnect();
     }
@@ -187,15 +192,19 @@ class UserSessionService extends GetxService {
           if (Get.isRegistered<NotificationService>()) {
             NotificationService.to.loadNotifications();
           }
-          if (user.customPermissions == null || user.customPermissions!.isEmpty) {
-            await refreshPermissions();
+          await refreshPermissions();
+
+          final latestUser = currentUser.value ?? user;
+          if (!latestUser.isActive) {
+            await logout();
+            return;
           }
 
           // عكس المستخدم المُستعاد على قاعدة البيانات المحلية بنفس معرّف السيرفر
           try {
-            await UserDatabaseService.instance.upsertServerUser(user);
-            if (user.id != null && user.id! > 0) {
-              UserSignatureService.instance.syncUserSignatureFromServer(user.id!);
+            await UserDatabaseService.instance.upsertServerUser(latestUser);
+            if (latestUser.id != null && latestUser.id! > 0) {
+              UserSignatureService.instance.syncUserSignatureFromServer(latestUser.id!);
             }
           } catch (e) {
             debugPrint('Error mirroring restored user to local DB: $e');
@@ -206,9 +215,10 @@ class UserSessionService extends GetxService {
 
       final userId = prefs.getInt('active_user_id');
       if (userId != null && userId > 0) {
-        if (Get.isRegistered<AuthApiService>()) {
-          final users = await AuthApiService.to.getAllUsers();
-          final user = users.firstWhereOrNull((u) => u.id == userId);
+        if (Get.isRegistered<AuthApiService>() &&
+            Get.isRegistered<ApiClient>() &&
+            ApiClient.to.isAuthenticated) {
+          final user = await AuthApiService.to.getCurrentUser();
           if (user != null && user.isActive) {
             await login(user);
             return;
@@ -220,13 +230,37 @@ class UserSessionService extends GetxService {
     }
   }
 
-  /// تحديث الصلاحيات فورياً للجلسة الحالية
+  /// تحديث الصلاحيات وحالة الحساب فورياً للجلسة الحالية عبر /api/Auth/me
   Future<void> refreshPermissions() async {
     final user = currentUser.value;
     final role = currentRole.value;
 
     if (Get.isRegistered<AuthApiService>()) {
       try {
+        if (Get.isRegistered<ApiClient>() && ApiClient.to.isAuthenticated) {
+          final freshUser = await AuthApiService.to.getCurrentUser();
+          if (freshUser != null) {
+            if (!freshUser.isActive) {
+              await logout();
+              return;
+            }
+            currentUser.value = freshUser;
+            currentRole.value = freshUser.role;
+            currentUserName.value = freshUser.fullName;
+            currentUser.refresh();
+
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setInt('active_user_id', freshUser.id ?? -1);
+            await prefs.setString('active_username', freshUser.username);
+            await prefs.setString(
+                'active_role',
+                freshUser.customRoleTitle ?? UserModel.roleToString(freshUser.role));
+            await prefs.setString('active_fullname', freshUser.fullName);
+            await prefs.setString('active_user_json', jsonEncode(freshUser.toMap()));
+            return;
+          }
+        }
+
         final roles = await AuthApiService.to.getAllRoles();
         final roleKey = user?.customRoleTitle ?? UserModel.roleToString(role);
         final matchedRole = roles.firstWhereOrNull((r) => matchRole(r, roleKey));
@@ -271,8 +305,9 @@ class UserSessionService extends GetxService {
     return rCode == cleanKey || rTitle == cleanKey || rCodeNorm == normKey || rTitleNorm == normKey;
   }
 
-  /// تبديل الدور السريع (للمعاينة والمشرفين)
+  /// تبديل الدور السريع (للمعاينة والمطورين ومسؤول النظام فقط)
   void switchRole(UserRole role, {String? customName, int? branchId}) async {
+    if (!kDebugMode && !isAdmin) return;
     currentRole.value = role;
     currentUserName.value = customName ?? defaultNames[role] ?? '';
     final roleStr = UserModel.roleToString(role);
@@ -304,21 +339,25 @@ class UserSessionService extends GetxService {
       RealtimeNotificationClient.to.refreshConnection();
     }
 
+    final hasToken = Get.isRegistered<ApiClient>() && ApiClient.to.isAuthenticated;
     Get.snackbar(
-      'تم تغيير الدور النشط',
-      'أنت تعمل الآن بصلاحية: ${roleLabels[role]} (${currentUserName.value})',
+      'تم تغيير الدور النشط (معاينة)',
+      hasToken
+          ? 'معاينة الواجهة بصلاحية: ${roleLabels[role]} — تنبيه: طلبات السيرفر ما زالت مرتبطة بتوكن الجلسة الفعلي.'
+          : 'أنت تعمل الآن بصلاحية: ${roleLabels[role]} (${currentUserName.value})',
       snackPosition: SnackPosition.TOP,
       backgroundColor: roleColors[role] ?? Colors.blueGrey,
       colorText: Colors.white,
-      duration: const Duration(seconds: 2),
+      duration: Duration(seconds: hasToken ? 4 : 2),
       margin: const EdgeInsets.all(12),
       borderRadius: 12,
       icon: Icon(roleIcons[role], color: Colors.white),
     );
   }
 
-  /// التبديل المباشر لمستخدم معين (مع الفرع والصلاحيات الكاملة)
+  /// التبديل المباشر لمستخدم معين (معاينة لمسؤول النظام والمطورين فقط)
   Future<void> switchToUser(UserModel user) async {
+    if (!kDebugMode && !isAdmin) return;
     final roleKey = user.customRoleTitle ?? UserModel.roleToString(user.role);
     List<String> perms = [];
     if (Get.isRegistered<AuthApiService>()) {
@@ -351,13 +390,16 @@ class UserSessionService extends GetxService {
       RealtimeNotificationClient.to.refreshConnection();
     }
 
+    final hasToken = Get.isRegistered<ApiClient>() && ApiClient.to.isAuthenticated;
     Get.snackbar(
-      'تم تبديل المستخدم بنجاح',
-      'الحساب النشط الآن: ${fullUser.fullName}',
+      'تم تبديل المستخدم (معاينة)',
+      hasToken
+          ? 'معاينة حساب ${fullUser.fullName} — تنبيه: طلبات الـ API تستمر بصلاحية التوكن المُسجل به ما لم تسجل الدخول بهذا الحساب.'
+          : 'الحساب النشط الآن: ${fullUser.fullName}',
       snackPosition: SnackPosition.TOP,
       backgroundColor: fullUser.roleBadgeColor,
       colorText: Colors.white,
-      duration: const Duration(seconds: 2),
+      duration: Duration(seconds: hasToken ? 4 : 2),
       margin: const EdgeInsets.all(12),
       borderRadius: 12,
       icon: Icon(fullUser.roleIcon, color: Colors.white),
@@ -373,17 +415,15 @@ class UserSessionService extends GetxService {
 
   /// يسمح بقراءة السجلات الديناميكية داخل القسم نفسه فقط.
   bool canViewDynamicInCategory(int? categoryId) {
-    if (isAdmin || isGeneralManager || isFactoryManager) return true;
+    if (isAdmin || isGeneralManager) return true;
     if (categoryId != null && !isDepartmentEnabled(categoryId)) return false;
-    if (categoryId == 1 && isQualityManager) return true;
     if (canFillDynamicInCategory(categoryId)) return true;
     return categoryId == 2 ? canViewHealthReports : canViewReports;
   }
 
   // --- التحقق من الصلاحيات التفصيلية للأقسام والتقارير ---
   bool isDepartmentEnabled(int categoryId) {
-    if (isAdmin || isGeneralManager || isFactoryManager) return true;
-    if (categoryId == 1 && isQualityManager) return true;
+    if (isAdmin || isGeneralManager) return true;
     final code = categoryId == 2 ? SystemPermissions.deptFoodSafety : SystemPermissions.deptQuality;
     return hasPermissionCode(code);
   }
@@ -431,10 +471,9 @@ class UserSessionService extends GetxService {
   }
 
   bool canViewDynamicReport(int? reportId, int? categoryId) {
-    if (isAdmin || isGeneralManager || isFactoryManager) return true;
+    if (isAdmin || isGeneralManager) return true;
     if (reportId == null) return false;
     final catId = categoryId ?? 1;
-    if (catId == 1 && isQualityManager) return true;
 
     // 1. إذا كان يملك صلاحية صريحة لتعبئة التقرير أو استعراضه أو تفعيله بالتحديد
     if (hasPermissionCode(SystemPermissions.viewDynamicReportCode(reportId))) return true;
@@ -454,10 +493,9 @@ class UserSessionService extends GetxService {
   }
 
   bool canPrintDynamicReport(int? reportId, int? categoryId) {
-    if (isAdmin || isGeneralManager || isFactoryManager) return true;
+    if (isAdmin || isGeneralManager) return true;
     if (reportId == null) return false;
     final catId = categoryId ?? 1;
-    if (catId == 1 && isQualityManager) return true;
 
     if (hasPermissionCode(SystemPermissions.printDynamicReportCode(reportId))) return true;
 
@@ -487,15 +525,15 @@ class UserSessionService extends GetxService {
   }
 
   bool canViewReport(String reportKey) {
-    if (isAdmin || isGeneralManager || isFactoryManager) return true;
+    if (isAdmin || isGeneralManager) return true;
     if (canFillReport(reportKey)) return true;
     if (hasPermissionCode('view_$reportKey')) return true;
-    if (reportKey == 'rpt_hygiene') return canViewHealthReports || isQualityManager;
-    return canViewReports || isQualityManager;
+    if (reportKey == 'rpt_hygiene') return canViewHealthReports;
+    return canViewReports;
   }
 
   bool canPrintReport(String reportKey) {
-    if (isAdmin || isGeneralManager || isFactoryManager || isQualityManager) return true;
+    if (isAdmin || isGeneralManager) return true;
     if (hasPermissionCode('print_$reportKey')) return true;
     return canExportPdf;
   }
@@ -569,7 +607,7 @@ class UserSessionService extends GetxService {
       isAdmin || hasPermissionCode(SystemPermissions.fillFoodSafetyDynamicReports);
   bool get canEditReports => isAdmin || hasPermissionCode(SystemPermissions.editReports);
   bool get canDeleteReports => isAdmin || hasPermissionCode(SystemPermissions.deleteReports);
-  bool get canViewReports => isAdmin || isFactoryManager || isQualityManager || isGeneralManager || hasPermissionCode(SystemPermissions.viewReports) || hasAnySpecificDynamicReportViewPermission;
+  bool get canViewReports => isAdmin || isGeneralManager || hasPermissionCode(SystemPermissions.viewReports) || hasAnySpecificDynamicReportViewPermission;
   
   bool get hasAnySpecificDynamicReportViewPermission {
     final permissions = currentUser.value?.customPermissions ?? [];
@@ -577,13 +615,13 @@ class UserSessionService extends GetxService {
   }
 
   bool get canApproveQSupervisor => isAdmin || hasPermissionCode(SystemPermissions.approveQSupervisor);
-  bool get canApproveQM => isAdmin || isQualityManager || hasPermissionCode(SystemPermissions.approveQM);
-  bool get canApproveGM => isAdmin || isFactoryManager || isGeneralManager || hasPermissionCode(SystemPermissions.approveGM);
-  bool get canRejectReports => isAdmin || isFactoryManager || isQualityManager || isGeneralManager || hasPermissionCode(SystemPermissions.rejectReports);
+  bool get canApproveQM => isAdmin || hasPermissionCode(SystemPermissions.approveQM);
+  bool get canApproveGM => isAdmin || isGeneralManager || hasPermissionCode(SystemPermissions.approveGM);
+  bool get canRejectReports => isAdmin || isGeneralManager || hasPermissionCode(SystemPermissions.rejectReports);
 
   bool get canDesignDynamicReports => isAdmin || hasPermissionCode(SystemPermissions.designDynamicReports);
   bool get canFillHealthReports => isAdmin || hasPermissionCode(SystemPermissions.fillHealthReports);
-  bool get canViewHealthReports => isAdmin || isFactoryManager || isGeneralManager || hasPermissionCode(SystemPermissions.viewHealthReports);
+  bool get canViewHealthReports => isAdmin || isGeneralManager || hasPermissionCode(SystemPermissions.viewHealthReports);
   bool get canViewShifts => isAdmin || hasPermissionCode(SystemPermissions.viewShifts);
   bool get canManageShifts => isAdmin || hasPermissionCode(SystemPermissions.manageShifts);
   bool get canManageUsers => isAdmin || hasPermissionCode(SystemPermissions.manageUsers);
@@ -613,17 +651,17 @@ class UserSessionService extends GetxService {
       case HomeModule.reports:
         return canViewReports || canViewHealthReports || canCreateWaterReports ||
             canCreateRawMaterialReports || canCreateHygieneReports ||
-            canFillDynamicReports || isFactoryManager || isQualityManager;
+            canFillDynamicReports;
       case HomeModule.quality:
         // قسم الجودة فقط لمن يملك صلاحيات الجودة صراحةً — صلاحية تعبئة
         // النماذج الديناميكية لسلامة الغذاء لا تفتح هذا القسم.
         return canCreateWaterReports ||
             canCreateRawMaterialReports ||
-            canFillQualityDynamicReports || isFactoryManager || isQualityManager;
+            canFillQualityDynamicReports;
       case HomeModule.health:
-        return canFillHealthReports || canCreateHygieneReports || canFillFoodSafetyDynamicReports || isFactoryManager;
+        return canFillHealthReports || canCreateHygieneReports || canFillFoodSafetyDynamicReports;
       case HomeModule.shifts:
-        return canViewShifts || canManageShifts || isFactoryManager;
+        return canViewShifts || canManageShifts;
       case HomeModule.settings:
         return true; // الإعدادات متاحة للجميع (الأقسام الإدارية تُخفى داخلياً)
     }

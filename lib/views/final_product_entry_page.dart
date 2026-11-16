@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import '../controllers/final_product_controller.dart';
@@ -738,8 +738,9 @@ class FinalProductEntryPage extends StatelessWidget {
             spacing: 8,
             runSpacing: 8,
             children: available.map((prod) {
-              final isSelected = controller.selectedBottleSize.value == prod.name;
-              return ChoiceChip(
+              final isSelected =
+                  controller.selectedBottleSizes.contains(prod.name);
+              return FilterChip(
                 label: Text(
                   prod.name,
                   style: TextStyle(
@@ -749,9 +750,10 @@ class FinalProductEntryPage extends StatelessWidget {
                   ),
                 ),
                 selected: isSelected,
+                checkmarkColor: Colors.white,
                 selectedColor: const Color(0xFF007791),
                 backgroundColor: Colors.grey.withValues(alpha: 0.1),
-                onSelected: (_) => controller.selectBottleSize(prod.name),
+                onSelected: (_) => controller.toggleBottleSize(prod.name),
               );
             }).toList(),
           );

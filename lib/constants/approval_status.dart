@@ -252,14 +252,13 @@ class ApprovalStatus {
   /// فحص ما إذا كان نوع التقرير يتضمن مرحلة اعتماد لمدير المصنع
   static bool hasGmApprovalStep(String reportCategory) {
     final cat = reportCategory.trim().toLowerCase();
-    if (cat.contains('final') ||
-        cat.contains('water') ||
-        cat.contains('raw') ||
-        cat.contains('مياه') ||
-        cat.contains('منتج') ||
-        cat.contains('مواد') ||
-        cat.contains('hygiene') ||
-        cat.contains('نظافة')) {
+    // فقط تقارير المواد الأولية تتطلب اعتماد مدير المصنع،
+    // بينما تنتهي تقارير النظافة الشخصية والمياه الخام والمنتج النهائي عند مدير الجودة.
+    if (cat.contains('raw_material') ||
+        cat.contains('raw material') ||
+        cat.contains('مواد أولية') ||
+        cat.contains('مواد خام') ||
+        cat == 'raw') {
       return true;
     }
     return false;
@@ -319,12 +318,16 @@ class ApprovalStatus {
       final normalized = name.toLowerCase();
       if (name.contains('مدير المصنع') ||
           name.contains('مدير مصنع') ||
-          name.contains('مصنع ') ||
+          name.contains('مصنع') ||
           name.contains('المدير العام') ||
+          name.contains('العمري') ||
+          name.contains('الحاج') ||
           normalized.contains('factory manager') ||
           normalized.contains('general manager') ||
           normalized.contains('(gm)') ||
-          normalized.contains('(gm2)')) {
+          normalized.contains('(gm2)') ||
+          normalized.contains('gm') ||
+          normalized.contains('gm2')) {
         return true;
       }
     }
@@ -346,7 +349,11 @@ class ApprovalStatus {
     if (!isRejectedStatus(status)) return false;
 
     // إذا كان الرفض صادراً من مدير المصنع
-    if (rejectedByFactoryManager(rejectedBy: rejectedBy, status: status)) {
+    if (rejectedByFactoryManager(
+      rejectedBy: rejectedBy,
+      qmApprovedBy: qmApprovedBy,
+      status: status,
+    )) {
       return false;
     }
 
@@ -521,6 +528,7 @@ class ApprovalStatus {
             nextStatus == microCorrectiveInProgress;
       case pendingMicroQM:
         return nextStatus == pendingMicroGM ||
+            nextStatus == approved ||
             nextStatus == microRejected ||
             nextStatus == microResamplePending ||
             nextStatus == microCorrectiveInProgress ||
@@ -587,7 +595,7 @@ class ApprovalStatus {
       case closed:
         return 'تم اعتماد الإجراء التصحيحي وإغلاق التقرير نهائياً بالاعتماد.';
       case awaitingMicroResults:
-        return 'اعتُمد التقرير مبدئياً من مدير الجودة ومدير المصنع، وهو بانتظار إدخال نتائج الفحص الميكروبيولوجي (تتطلب 24 ساعة) ثم جولة اعتماد ثانية.';
+        return 'اعتُمد التقرير مبدئياً من مدير الجودة، وهو بانتظار إدخال نتائج الفحص الميكروبيولوجي (تتطلب 24 ساعة) ثم جولة اعتماد ثانية.';
       case pendingMicroQM:
         return 'أُدخلت نتائج الفحص الميكروبيولوجي وبانتظار مراجعة واعتماد مدير الجودة.';
       case pendingMicroGM:

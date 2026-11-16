@@ -305,9 +305,11 @@ class DynamicReportPdfGenerator {
           if (app.actedByUserId != null) {
             latest = await UserSignatureService.instance.getCustomUserSignatureBytes(app.actedByUserId!);
           }
-          if (latest == null && app.actedBy != null && app.actedBy!.isNotEmpty) {
+          if (latest == null && (app.actedByUserId != null || (app.actedBy != null && app.actedBy!.isNotEmpty))) {
             latest = await UserSignatureService.instance.getSignatureBytesForUser(
-              userName: app.actedBy!,
+              userId: app.actedByUserId,
+              branchId: record.branchId,
+              userName: (app.actedBy != null && app.actedBy!.isNotEmpty) ? app.actedBy! : 'مشرف الجودة',
               userPosition: 'مشرف الجودة',
             );
           }
@@ -324,9 +326,11 @@ class DynamicReportPdfGenerator {
           if (app.actedByUserId != null) {
             latest = await UserSignatureService.instance.getCustomUserSignatureBytes(app.actedByUserId!);
           }
-          if (latest == null && app.actedBy != null && app.actedBy!.isNotEmpty) {
+          if (latest == null && (app.actedByUserId != null || (app.actedBy != null && app.actedBy!.isNotEmpty))) {
             latest = await UserSignatureService.instance.getSignatureBytesForUser(
-              userName: app.actedBy!,
+              userId: app.actedByUserId,
+              branchId: record.branchId,
+              userName: (app.actedBy != null && app.actedBy!.isNotEmpty) ? app.actedBy! : 'مدير الجودة',
               userPosition: 'مدير الجودة',
             );
           }
@@ -335,16 +339,18 @@ class DynamicReportPdfGenerator {
         }
         if (effectiveGmSignature == null &&
             (app.stepName?.contains('المصنع') == true ||
-             app.actionByPosition?.contains('المصنع') == true ||
-             app.newStatus == 'Approved' ||
-             app.newStatus == 'Closed')) {
+                app.actionByPosition?.contains('المصنع') == true ||
+                app.newStatus == 'Approved' ||
+                app.newStatus == 'Closed')) {
           Uint8List? latest;
           if (app.actedByUserId != null) {
             latest = await UserSignatureService.instance.getCustomUserSignatureBytes(app.actedByUserId!);
           }
-          if (latest == null && app.actedBy != null && app.actedBy!.isNotEmpty) {
+          if (latest == null && (app.actedByUserId != null || (app.actedBy != null && app.actedBy!.isNotEmpty))) {
             latest = await UserSignatureService.instance.getSignatureBytesForUser(
-              userName: app.actedBy!,
+              userId: app.actedByUserId,
+              branchId: record.branchId,
+              userName: (app.actedBy != null && app.actedBy!.isNotEmpty) ? app.actedBy! : 'مدير المصنع',
               userPosition: 'مدير المصنع',
             );
           }
@@ -357,6 +363,7 @@ class DynamicReportPdfGenerator {
     if (effectiveQsSignature == null && isQsDone) {
       try {
         effectiveQsSignature = await UserSignatureService.instance.getSignatureBytesForUser(
+          branchId: record.branchId,
           userName: record.qsApprovedBy ?? 'مشرف الجودة',
           userPosition: 'مشرف الجودة',
         );
@@ -365,6 +372,7 @@ class DynamicReportPdfGenerator {
     if (effectiveQmSignature == null && isQmDone) {
       try {
         effectiveQmSignature = await UserSignatureService.instance.getSignatureBytesForUser(
+          branchId: record.branchId,
           userName: record.qmApprovedBy ?? 'حمود يسر',
           userPosition: 'مدير توكيد ورقابة الجودة',
         );
@@ -373,7 +381,8 @@ class DynamicReportPdfGenerator {
     if (effectiveGmSignature == null && isGmDone) {
       try {
         effectiveGmSignature = await UserSignatureService.instance.getSignatureBytesForUser(
-          userName: record.gmApprovedBy ?? 'خالد العمري',
+          branchId: record.branchId,
+          userName: record.gmApprovedBy ?? (record.branchId == 2 ? 'محمد الحاج' : 'خالد العمري'),
           userPosition: 'مدير مصنع وادي العين',
         );
       } catch (_) {}
@@ -382,6 +391,7 @@ class DynamicReportPdfGenerator {
       try {
         final creatorName = DynamicReportRecord.sanitizeCreatorName(record.createdBy);
         effectiveCreatorSignature = await UserSignatureService.instance.getSignatureBytesForUser(
+          branchId: record.branchId,
           userName: creatorName,
           userPosition: 'أخصائي الجودة / منفذ الفحص',
         );

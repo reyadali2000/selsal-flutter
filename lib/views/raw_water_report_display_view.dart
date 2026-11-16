@@ -143,15 +143,14 @@ class RawWaterReportDisplayView extends StatelessWidget {
                             log: log,
                             onEnterResults: _showMicroResultsEntryDialog,
                             onApproveQM: _confirmMicroQualityManagerApproval,
-                            onApproveGM: _confirmMicroFactoryManagerApproval,
+                            onApproveGM: () {},
                             onReject: () => _showMicroRejectDialog(context),
                             canEnter: UserSessionService.to.canEditReports ||
                                 UserSessionService.to.canCreateWaterReports ||
                                 UserSessionService.to.isAdmin,
                             canApproveQM: UserSessionService.to.canApproveQM &&
                                 UserSessionService.to.canApproveBranchData(log.branchId),
-                            canApproveGM: UserSessionService.to.canApproveGM &&
-                                UserSessionService.to.canApproveBranchData(log.branchId),
+                            canApproveGM: false,
                             canReject: UserSessionService.to.canRejectReports,
                           ),
                         const SizedBox(height: 20),
@@ -193,10 +192,16 @@ class RawWaterReportDisplayView extends StatelessWidget {
         statusSubtitle = 'التقرير لم يتم رفعه للاعتماد بعد.';
         statusIcon = Icons.edit_note;
         break;
+      case 'Pending_QS':
+        bannerColor = const Color(0xFF00897B); // Teal
+        statusTitle = 'بانتظار اعتماد مشرف الجودة (Pending QS)';
+        statusSubtitle = 'تم إرسال التقرير وهو بانتظار مراجعة واعتماد مشرف الجودة.';
+        statusIcon = Icons.hourglass_top_rounded;
+        break;
       case 'Pending_QM':
         bannerColor = const Color(0xFFE65100); // Orange
         statusTitle = 'بانتظار اعتماد مدير الجودة (Pending QM)';
-        statusSubtitle = 'تم إرسال التقرير وهو بانتظار مراجعة واعتماد مدير الجودة.';
+        statusSubtitle = 'تم اعتماد التقرير من مشرف الجودة وهو بانتظار الاعتماد النهائي لمدير الجودة.';
         statusIcon = Icons.hourglass_top_rounded;
         break;
       case 'Pending_GM':
@@ -208,7 +213,7 @@ class RawWaterReportDisplayView extends StatelessWidget {
       case 'Approved':
         bannerColor = const Color(0xFF2E7D32); // Green
         statusTitle = 'مُعتمد نهائياً (Approved)';
-        statusSubtitle = 'تم اعتماد التقرير رسمياً من جميع المستويات وهو مقفل وجاهز للطباعة.';
+        statusSubtitle = 'تم اعتماد التقرير رسمياً من مدير الجودة وهو مقفل وجاهز للطباعة.';
         statusIcon = Icons.check_circle;
         break;
       case 'Rejected':
@@ -249,13 +254,13 @@ class RawWaterReportDisplayView extends StatelessWidget {
       case 'Closed':
         bannerColor = const Color(0xFF2E7D32); // Green
         statusTitle = 'معتمد بعد إجراء تصحيحي';
-        statusSubtitle = 'تم اعتماد الإجراء التصحيحي من مدير المصنع وإغلاق التقرير نهائياً.';
+        statusSubtitle = 'تم اعتماد الإجراء التصحيحي من مدير الجودة وإغلاق التقرير نهائياً.';
         statusIcon = Icons.task_alt;
         break;
       case 'Awaiting_Micro_Results':
         bannerColor = const Color(0xFF00838F); // Teal
         statusTitle = 'معتمد مبدئياً — بانتظار نتائج الفحص الميكروبيولوجي';
-        statusSubtitle = 'اعتُمد التقرير من مدير الجودة ومدير المصنع. بانتظار إدخال نتائج الفحص الميكروبيولوجي ثم جولة اعتماد ثانية.';
+        statusSubtitle = 'اعتُمد التقرير مبدئياً من مدير الجودة. بانتظار إدخال نتائج الفحص الميكروبيولوجي ثم جولة اعتماد ثانية.';
         statusIcon = Icons.science_outlined;
         break;
       case 'Pending_Micro_QM':
@@ -446,6 +451,44 @@ class RawWaterReportDisplayView extends StatelessWidget {
       );
     }
 
+    // QS Action: When Pending_QS
+    if (status == 'Pending_QS') {
+      if (session.canApproveQSupervisor && session.canApproveBranchData(log.branchId)) {
+        return Row(
+          children: [
+            Expanded(
+              child: AppButton.primary(
+                label: 'اعتماد مشرف الجودة',
+                icon: Icons.check_circle_outline,
+                color: const Color(0xFF00897B),
+                onPressed: () => _confirmQualitySupervisorApproval(),
+              ),
+            ),
+            if (session.canRejectReports) ...[
+              const SizedBox(width: 12),
+              Expanded(
+                child: AppButton.outlined(
+                  label: 'رفض / إعادة للتعديل',
+                  icon: Icons.cancel_outlined,
+                  foregroundColor: Colors.redAccent,
+                  color: Colors.redAccent,
+                  onPressed: () => _showRejectDialog(context),
+                ),
+              ),
+            ],
+          ],
+        );
+      } else if (session.canApproveQSupervisor && !session.canApproveBranchData(log.branchId)) {
+        return _buildRolePromptCard(
+          prompt: 'هذا التقرير يتبع لـ (${log.branchName})، بينما حسابك مقيد بفرع آخر. لا تملك صلاحية اعتماده.',
+        );
+      } else {
+        return _buildRolePromptCard(
+          prompt: 'التقرير بانتظار اعتماد مشرف الجودة. حسابك الحالي لا يمتلك صلاحية اعتماد مشرف الجودة لهذا التقرير.',
+        );
+      }
+    }
+
     // QM Action: When Pending_QM
     if (status == 'Pending_QM') {
       if (session.canApproveQM && session.canApproveBranchData(log.branchId)) {
@@ -453,8 +496,8 @@ class RawWaterReportDisplayView extends StatelessWidget {
           children: [
             Expanded(
               child: AppButton.primary(
-                label: 'اعتماد مدير الجودة',
-                icon: Icons.check_circle_outline,
+                label: 'الاعتماد النهائي (مدير الجودة)',
+                icon: Icons.verified,
                 color: const Color(0xFF2E7D32),
                 onPressed: () => _confirmQualityManagerApproval(),
               ),
@@ -479,45 +522,7 @@ class RawWaterReportDisplayView extends StatelessWidget {
         );
       } else {
         return _buildRolePromptCard(
-          prompt: 'التقرير بانتظار اعتماد مدير الجودة. حسابك الحالي لا يمتلك صلاحية اعتماد مدير الجودة لهذا التقرير.',
-        );
-      }
-    }
-
-    // GM Action: When Pending_GM
-    if (status == 'Pending_GM') {
-      if (session.canApproveGM && session.canApproveBranchData(log.branchId)) {
-        return Row(
-          children: [
-            Expanded(
-              child: AppButton.primary(
-                label: 'الاعتماد النهائي (مدير المصنع)',
-                icon: Icons.verified,
-                color: const Color(0xFF6A1B9A),
-                onPressed: () => _confirmFactoryManagerApproval(),
-              ),
-            ),
-            if (session.canRejectReports) ...[
-              const SizedBox(width: 12),
-              Expanded(
-                child: AppButton.outlined(
-                  label: 'رفض / إعادة للتعديل',
-                  icon: Icons.cancel_outlined,
-                  foregroundColor: Colors.redAccent,
-                  color: Colors.redAccent,
-                  onPressed: () => _showRejectDialog(context),
-                ),
-              ),
-            ],
-          ],
-        );
-      } else if (session.canApproveGM && !session.canApproveBranchData(log.branchId)) {
-        return _buildRolePromptCard(
-          prompt: 'هذا التقرير يتبع لـ (${log.branchName})، بينما حسابك مسند إلى (${session.assignedBranchName}). لا تملك صلاحية اعتماد تقارير مصنع آخر.',
-        );
-      } else {
-        return _buildRolePromptCard(
-          prompt: 'تم اعتماد التقرير من مدير الجودة وهو بانتظار مدير المصنع. حسابك الحالي لا يمتلك صلاحية اعتماد مدير المصنع.',
+          prompt: 'التقرير بانتظار الاعتماد النهائي من مدير الجودة. حسابك الحالي لا يمتلك صلاحية اعتماد مدير الجودة لهذا التقرير.',
         );
       }
     }
@@ -542,8 +547,8 @@ class RawWaterReportDisplayView extends StatelessWidget {
           children: [
             Expanded(
               child: AppButton.primary(
-                label: 'اعتماد نتائج الميكروبيولوجي — مدير الجودة',
-                icon: Icons.check_circle_outline,
+                label: 'الاعتماد النهائي للميكروبيولوجي — مدير الجودة',
+                icon: Icons.verified,
                 color: const Color(0xFF2E7D32),
                 onPressed: () => _confirmMicroQualityManagerApproval(),
               ),
@@ -564,40 +569,7 @@ class RawWaterReportDisplayView extends StatelessWidget {
         );
       } else {
         return _buildRolePromptCard(
-          prompt: 'نتائج الفحص الميكروبيولوجي بانتظار اعتماد مدير الجودة. حسابك الحالي لا يمتلك صلاحية اعتماد مدير الجودة لهذا التقرير.',
-        );
-      }
-    }
-
-    if (status == 'Pending_Micro_GM') {
-      if (session.canApproveGM && session.canApproveBranchData(log.branchId)) {
-        return Row(
-          children: [
-            Expanded(
-              child: AppButton.primary(
-                label: 'الاعتماد النهائي للنتائج — مدير المصنع',
-                icon: Icons.verified,
-                color: const Color(0xFF6A1B9A),
-                onPressed: () => _confirmMicroFactoryManagerApproval(),
-              ),
-            ),
-            if (session.canRejectReports) ...[
-              const SizedBox(width: 12),
-              Expanded(
-                child: AppButton.outlined(
-                  label: 'رفض النتائج',
-                  icon: Icons.cancel_outlined,
-                  foregroundColor: Colors.redAccent,
-                  color: Colors.redAccent,
-                  onPressed: () => _showMicroRejectDialog(context),
-                ),
-              ),
-            ],
-          ],
-        );
-      } else {
-        return _buildRolePromptCard(
-          prompt: 'نتائج الفحص الميكروبيولوجي بانتظار الاعتماد النهائي. حسابك الحالي لا يمتلك صلاحية اعتماد مدير المصنع لهذا التقرير.',
+          prompt: 'نتائج الفحص الميكروبيولوجي بانتظار الاعتماد النهائي من مدير الجودة. حسابك الحالي لا يمتلك صلاحية اعتماد مدير الجودة لهذا التقرير.',
         );
       }
     }
@@ -784,24 +756,12 @@ class RawWaterReportDisplayView extends StatelessWidget {
   void _confirmMicroQualityManagerApproval() {
     AppDialog.confirm(
       context: Get.context!,
-      title: 'اعتماد نتائج الفحص الميكروبيولوجي',
-      message: 'هل أنت متأكد من مراجعة واعتماد نتائج الفحص الميكروبيولوجي؟ سيتم رفعها لمدير المصنع للاعتماد النهائي.',
-      confirmLabel: 'تأكيد الاعتماد',
+      title: 'الاعتماد النهائي لنتائج الفحص الميكروبيولوجي',
+      message: 'هل أنت متأكد من الاعتماد النهائي لنتائج الفحص الميكروبيولوجي؟ سيكتمل اعتماد التقرير ويصبح مقفلاً وجاهزاً للطباعة.',
+      confirmLabel: 'تأكيد الاعتماد النهائي',
       cancelLabel: 'تراجع',
       confirmColor: const Color(0xFF2E7D32),
       onConfirm: () => controller.approveMicroByQualityManager(),
-    );
-  }
-
-  void _confirmMicroFactoryManagerApproval() {
-    AppDialog.confirm(
-      context: Get.context!,
-      title: 'الاعتماد النهائي لنتائج الفحص الميكروبيولوجي',
-      message: 'هل أنت متأكد من الاعتماد النهائي لنتائج الفحص الميكروبيولوجي؟ سيكتمل اعتماد التقرير ويصبح مقفلاً وجاهزاً للطباعة.',
-      confirmLabel: 'تأكيد الاعتماد',
-      cancelLabel: 'تراجع',
-      confirmColor: const Color(0xFF6A1B9A),
-      onConfirm: () => controller.approveMicroByFactoryManager(),
     );
   }
 
@@ -818,9 +778,9 @@ class RawWaterReportDisplayView extends StatelessWidget {
       correctiveOwner: log.correctiveOwner ?? 'غير محدد',
       severity: log.severityLevel,
       decisionTitle: isQmStage
-          ? 'قرار مدير الجودة على الإجراء التصحيحي'
+          ? 'القرار النهائي لمدير الجودة على الإجراء التصحيحي'
           : 'القرار النهائي لمدير المصنع على الإجراء التصحيحي',
-      isFinalStage: !isQmStage,
+      isFinalStage: true,
       rejectionCount: log.rejectionCount,
     );
 
@@ -863,29 +823,29 @@ class RawWaterReportDisplayView extends StatelessWidget {
     );
   }
 
+  void _confirmQualitySupervisorApproval() {
+    final name = UserSessionService.to.currentUserName.value;
+    AppDialog.confirm(
+      context: Get.context!,
+      title: 'اعتماد مشرف الجودة',
+      message: 'هل أنت متأكد من اعتماد هذا التقرير وإحالته لمدير الجودة للاعتماد النهائي؟\nالمعتمد: $name',
+      confirmLabel: 'نعم، اعتماد',
+      cancelLabel: 'إلغاء',
+      confirmColor: const Color(0xFF00897B),
+      onConfirm: () => controller.approveByQualitySupervisor(),
+    );
+  }
+
   void _confirmQualityManagerApproval() {
     final name = UserSessionService.to.currentUserName.value;
     AppDialog.confirm(
       context: Get.context!,
-      title: 'اعتماد مدير الجودة',
-      message: 'هل أنت متأكد من اعتماد هذا التقرير وإحالته لمدير المصنع للاعتماد النهائي؟\nالمعتمد: $name',
-      confirmLabel: 'نعم، اعتماد',
-      cancelLabel: 'إلغاء',
-      confirmColor: const Color(0xFF2E7D32),
-      onConfirm: () => controller.approveByQualityManager(),
-    );
-  }
-
-  void _confirmFactoryManagerApproval() {
-    final name = UserSessionService.to.currentUserName.value;
-    AppDialog.confirm(
-      context: Get.context!,
-      title: 'الاعتماد النهائي (مدير المصنع)',
+      title: 'الاعتماد النهائي (مدير الجودة)',
       message: 'هل تؤكد الاعتماد النهائي لتقرير فحص المياه الخام وختمه رسمياً؟\nالمعتمد: $name',
       confirmLabel: 'اعتماد نهائي',
       cancelLabel: 'إلغاء',
-      confirmColor: const Color(0xFF6A1B9A),
-      onConfirm: () => controller.approveByFactoryManager(),
+      confirmColor: const Color(0xFF2E7D32),
+      onConfirm: () => controller.approveByQualityManager(),
     );
   }
 
@@ -1222,46 +1182,34 @@ class RawWaterReportDisplayView extends StatelessWidget {
   }
 
   Widget _buildVisualSignaturesBar(BuildContext context, WaterQualityLog log) {
-    // المرحلة الأولى من الاعتماد تكتمل قبل إدخال نتائج الميكروبيولوجي
-    final isQmDone = log.approvalStatus == 'Approved' ||
-        log.approvalStatus == 'Pending_GM' ||
-        ApprovalStatus.isMicroStage(log.approvalStatus) ||
-        (log.stage1QmApprovedBy ?? log.qmApprovedBy ?? '').isNotEmpty;
-    final isGmDone = log.approvalStatus == 'Approved' ||
-        log.approvalStatus == 'Awaiting_Micro_Results' ||
-        log.approvalStatus == 'Pending_Micro_GM' ||
-        (log.stage1GmApprovedBy ?? log.gmApprovedBy ?? '').isNotEmpty;
+    final isClosed = log.approvalStatus == 'Closed';
+    final hasQs = (controller.qsApprovedBy.value ?? '').isNotEmpty;
+    final isQsRejected = !ApprovalStatus.isMicroRejected(log.approvalStatus) &&
+        ApprovalStatus.rejectedByQualitySupervisor(
+          rejectedBy: log.rejectedBy,
+          status: log.approvalStatus,
+        );
+    final isQsDone = !isQsRejected && (hasQs ||
+        log.approvalStatus == 'Pending_QM' ||
+        log.approvalStatus == 'Approved' ||
+        isClosed ||
+        ApprovalStatus.isMicroStage(log.approvalStatus));
 
-    // تحديد الجهة التي رفضت التقرير — في حال الرفض الميكروبيولوجي يظل الاعتماد الأولي معتمداً
+    final isQmDone = log.approvalStatus == 'Approved' ||
+        isClosed ||
+        log.approvalStatus == 'Awaiting_Micro_Results' ||
+        (log.stage1QmApprovedBy ?? log.qmApprovedBy ?? '').isNotEmpty;
+
     final isQmRejected = !ApprovalStatus.isMicroRejected(log.approvalStatus) &&
         ApprovalStatus.rejectedByQualityManager(
           rejectedBy: log.rejectedBy,
           gmDecisionBy: log.gmDecisionBy,
+          qmApprovedBy: log.qmApprovedBy,
           status: log.approvalStatus,
         );
-    final isGmRejected = !ApprovalStatus.isMicroRejected(log.approvalStatus) &&
-        ApprovalStatus.rejectedByFactoryManager(
-          rejectedBy: log.rejectedBy,
-          gmDecisionBy: log.gmDecisionBy,
-          status: log.approvalStatus,
-        );
-    final wasQmApproved = ApprovalStatus.wasApprovedByQmPriorToGmRejection(
-      qmApprovedBy: log.qmApprovedBy,
-      microQmApprovedBy: log.microQmApprovedBy,
-      rejectedBy: log.rejectedBy,
-      gmDecisionBy: log.gmDecisionBy,
-      status: log.approvalStatus,
-    );
-    final wasQmRejected = ApprovalStatus.wasRejectedByQmPriorToGmRejection(
-      rejectedBy: log.rejectedBy,
-      gmDecisionBy: log.gmDecisionBy,
-      status: log.approvalStatus,
-    );
-    // أسماء المرحلة الثانية (اعتماد نتائج الميكروبيولوجي) لها الأولوية
+
     final effectiveQmName = log.microQmApprovedBy ?? log.qmApprovedBy;
-    final effectiveGmName = log.microGmApprovedBy ?? log.gmApprovedBy;
     final effectiveQmDate = log.microQmApprovedAt ?? log.qmApprovedAt;
-    final effectiveGmDate = log.microGmApprovedAt ?? log.gmApprovedAt;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -1304,44 +1252,39 @@ class RawWaterReportDisplayView extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: _buildSignatureBoxUI(
-                  roleTitle: (log.approvalStatus == 'Closed')
-                      ? 'مدير الجودة (معتمد سابقاً)'
-                      : (wasQmApproved ? 'اعتماد مدير الجودة (سابقاً)' : 'اعتماد مدير الجودة'),
-                  signerName: (isQmRejected || wasQmRejected) && log.approvalStatus != 'Closed'
-                      ? (log.rejectedBy ?? 'مدير الجودة')
-                      : effectiveQmName ?? (isQmDone || wasQmApproved || log.approvalStatus == 'Closed' ? 'حمود يسر (مدير الجودة)' : 'بانتظار الاعتماد'),
-                  dateStr: log.approvalStatus == 'Closed'
-                      ? (effectiveQmDate != null ? DynamicReportPdfGenerator.formatArabicDate(effectiveQmDate) : 'معتمد سابقاً')
-                      : (effectiveQmDate != null
-                          ? DynamicReportPdfGenerator.formatArabicDate(effectiveQmDate)
-                          : (isQmDone || wasQmApproved ? 'معتمد' : ((isQmRejected || wasQmRejected) ? 'مرفوض' : 'لم يعتمد بعد'))),
-                  isApproved: isQmDone && log.approvalStatus != 'Closed' && !wasQmRejected,
-                  isRejected: (isQmRejected || wasQmRejected) && log.approvalStatus != 'Closed',
-                  isVoided: log.approvalStatus == 'Closed' || wasQmApproved,
-                  signatureBytes: (isQmRejected || wasQmRejected) && log.approvalStatus != 'Closed'
+                  roleTitle: 'اعتماد مشرف الجودة',
+                  signerName: isQsRejected
+                      ? (log.rejectedBy ?? 'مشرف الجودة')
+                      : (controller.qsApprovedBy.value ?? (isQsDone ? 'مشرف الجودة' : 'بانتظار الاعتماد')),
+                  dateStr: controller.qsApprovedAt.value != null
+                      ? DynamicReportPdfGenerator.formatArabicDate(controller.qsApprovedAt.value)
+                      : (isQsDone ? 'معتمد' : (isQsRejected ? 'مرفوض' : 'لم يعتمد بعد')),
+                  isApproved: isQsDone,
+                  isRejected: isQsRejected,
+                  signatureBytes: isQsRejected
                       ? controller.rejectedSignatureBytes.value
-                      : ((isQmDone || wasQmApproved || log.approvalStatus == 'Closed') ? controller.qmSignatureBytes.value : null),
+                      : (isQsDone ? controller.qsSignatureBytes.value : null),
                 ),
               ),
               const SizedBox(width: 8),
               Expanded(
                 child: _buildSignatureBoxUI(
-                  roleTitle: (log.approvalStatus == 'Closed')
-                      ? 'اعتماد مدير المصنع (بعد إجراء تصحيحي)'
-                      : 'اعتماد مدير المصنع',
-                  signerName: isGmRejected && log.approvalStatus != 'Closed'
-                      ? (log.gmDecisionBy ?? log.rejectedBy ?? 'مدير المصنع')
-                      : (log.gmDecisionBy ?? effectiveGmName ?? (isGmDone || log.approvalStatus == 'Closed' ? 'خالد العمري (مدير المصنع)' : 'بانتظار الاعتماد')),
-                  dateStr: log.approvalStatus == 'Closed'
-                      ? (effectiveGmDate != null ? DynamicReportPdfGenerator.formatArabicDate(effectiveGmDate) : 'معتمد بعد إجراء تصحيحي')
-                      : (effectiveGmDate != null
-                          ? DynamicReportPdfGenerator.formatArabicDate(effectiveGmDate)
-                          : (isGmDone ? 'معتمد نهائياً' : (isGmRejected ? 'مرفوض' : 'لم يعتمد بعد'))),
-                  isApproved: isGmDone || log.approvalStatus == 'Closed',
-                  isRejected: isGmRejected && log.approvalStatus != 'Closed',
-                  signatureBytes: isGmRejected && log.approvalStatus != 'Closed'
+                  roleTitle: isClosed
+                      ? 'اعتماد مدير الجودة (بعد إجراء تصحيحي)'
+                      : 'اعتماد مدير الجودة',
+                  signerName: isQmRejected && !isClosed
+                      ? (log.rejectedBy ?? 'مدير الجودة')
+                      : effectiveQmName ?? (isQmDone ? 'حمود يسر (مدير الجودة)' : 'بانتظار الاعتماد'),
+                  dateStr: isClosed
+                      ? (effectiveQmDate != null ? DynamicReportPdfGenerator.formatArabicDate(effectiveQmDate) : 'معتمد بعد إجراء تصحيحي')
+                      : (effectiveQmDate != null
+                          ? DynamicReportPdfGenerator.formatArabicDate(effectiveQmDate)
+                          : (isQmDone ? 'معتمد نهائياً' : (isQmRejected ? 'مرفوض' : 'لم يعتمد بعد'))),
+                  isApproved: isQmDone,
+                  isRejected: isQmRejected && !isClosed,
+                  signatureBytes: isQmRejected && !isClosed
                       ? controller.rejectedSignatureBytes.value
-                      : controller.gmSignatureBytes.value,
+                      : (isQmDone ? controller.qmSignatureBytes.value : null),
                 ),
               ),
             ],
@@ -1508,48 +1451,44 @@ class RawWaterReportDisplayView extends StatelessWidget {
   Widget _buildSignaturesTable(WaterQualityLog log) {
     final inspectorName = log.sampleTaker ?? 'أخصائي الجودة';
     final inspectorDate = DateFormat('yyyy/MM/dd').format(log.createdAt);
-    final isQmDone = log.approvalStatus == 'Approved' ||
-        log.approvalStatus == 'Pending_GM' ||
-        log.approvalStatus == 'Closed' ||
+    final isClosed = log.approvalStatus == 'Closed';
+    final hasQs = (controller.qsApprovedBy.value ?? '').isNotEmpty;
+    final isQsRejected = !ApprovalStatus.isMicroRejected(log.approvalStatus) &&
+        ApprovalStatus.rejectedByQualitySupervisor(
+          rejectedBy: log.rejectedBy,
+          status: log.approvalStatus,
+        );
+    final isQsDone = !isQsRejected && (hasQs ||
+        log.approvalStatus == 'Pending_QM' ||
+        log.approvalStatus == 'Approved' ||
+        isClosed ||
         log.approvalStatus == 'Awaiting_Micro_Results' ||
-        log.approvalStatus == 'Pending_Micro_GM' ||
+        log.approvalStatus == 'Pending_Micro_QM');
+
+    final isQmDone = log.approvalStatus == 'Approved' ||
+        isClosed ||
+        log.approvalStatus == 'Awaiting_Micro_Results' ||
         (log.stage1QmApprovedBy ?? log.qmApprovedBy ?? '').isNotEmpty;
 
     final isQmRejected = !ApprovalStatus.isMicroRejected(log.approvalStatus) &&
         ApprovalStatus.rejectedByQualityManager(
           rejectedBy: log.rejectedBy,
           gmDecisionBy: log.gmDecisionBy,
+          qmApprovedBy: log.qmApprovedBy,
           status: log.approvalStatus,
         );
-    final isGmRejected = !ApprovalStatus.isMicroRejected(log.approvalStatus) &&
-        ApprovalStatus.rejectedByFactoryManager(
-          rejectedBy: log.rejectedBy,
-          gmDecisionBy: log.gmDecisionBy,
-          status: log.approvalStatus,
-        );
-    final wasQmApproved = ApprovalStatus.wasApprovedByQmPriorToGmRejection(
-      qmApprovedBy: log.qmApprovedBy,
-      microQmApprovedBy: log.microQmApprovedBy,
-      rejectedBy: log.rejectedBy,
-      gmDecisionBy: log.gmDecisionBy,
-      status: log.approvalStatus,
-    );
-    final wasQmRejected = ApprovalStatus.wasRejectedByQmPriorToGmRejection(
-      rejectedBy: log.rejectedBy,
-      gmDecisionBy: log.gmDecisionBy,
-      status: log.approvalStatus,
-    );
 
-    // أسماء وتواريخ المرحلة الثانية (اعتماد نتائج الميكروبيولوجي) لها الأولوية
-    final rawQmName = log.microQmApprovedBy ?? log.qmApprovedBy ?? ((isQmDone || wasQmApproved) ? 'حمود يسر' : (wasQmRejected ? (log.rejectedBy ?? 'مدير الجودة') : ''));
-    final qmName = (isQmRejected || wasQmRejected) ? (log.rejectedBy ?? 'مدير الجودة') : rawQmName;
+    final qsName = isQsRejected
+        ? (log.rejectedBy ?? 'مشرف الجودة')
+        : (controller.qsApprovedBy.value ?? (isQsDone ? 'مشرف الجودة' : ''));
+    final qsDate = controller.qsApprovedAt.value != null
+        ? DynamicReportPdfGenerator.formatArabicDate(controller.qsApprovedAt.value)
+        : '';
+
+    final rawQmName = log.microQmApprovedBy ?? log.qmApprovedBy ?? (isQmDone ? 'حمود يسر' : '');
+    final qmName = (isQmRejected && !isClosed) ? (log.rejectedBy ?? 'مدير الجودة') : rawQmName;
     final qmDateRaw = log.microQmApprovedAt ?? log.qmApprovedAt;
     final qmDate = qmDateRaw != null ? DynamicReportPdfGenerator.formatArabicDate(qmDateRaw) : '';
-
-    final rawGmName = log.microGmApprovedBy ?? log.gmApprovedBy ?? '';
-    final gmName = isGmRejected ? (log.gmDecisionBy ?? log.rejectedBy ?? 'مدير المصنع') : rawGmName;
-    final gmDateRaw = log.microGmApprovedAt ?? log.gmApprovedAt;
-    final gmDate = gmDateRaw != null ? DynamicReportPdfGenerator.formatArabicDate(gmDateRaw) : '';
 
     return Obx(() => Table(
       border: TableBorder.all(color: _tableBorderColor),
@@ -1557,7 +1496,7 @@ class RawWaterReportDisplayView extends StatelessWidget {
       children: [
         TableRow(
           decoration: const BoxDecoration(color: _headerLightBlue),
-          children: [_headerCell('منفذ الفحص'), _headerCell('مدير الجودة'), _headerCell('اعتماد مدير المصنع')],
+          children: [_headerCell('منفذ الفحص'), _headerCell('مشرف الجودة'), _headerCell('مدير الجودة')],
         ),
         TableRow(children: [
           _buildReportSignatureCell(
@@ -1568,35 +1507,28 @@ class RawWaterReportDisplayView extends StatelessWidget {
             isApproved: true,
           ),
           _buildReportSignatureCell(
-            name: 'الاسم: ${qmName.isNotEmpty ? qmName : ".............................."}',
-            sig: log.approvalStatus == 'Closed'
-                ? 'مرفوض بإجراء تصحيحي'
-                : (qmName.isNotEmpty
-                    ? (isQmRejected
-                        ? 'مرفوض'
-                        : (wasQmApproved ? 'معتمد سابقاً (أُلغي برفض الإدارة)' : 'معتمد'))
-                    : 'بانتظار الاعتماد'),
-            date: log.approvalStatus == 'Closed'
-                ? 'التاريخ: ${qmDate.isNotEmpty ? qmDate : "معتمد سابقاً"} م'
-                : (qmDate.isNotEmpty ? 'التاريخ: $qmDate م' : 'التاريخ:   /   / 20م'),
-            signatureBytes: (isQmRejected && log.approvalStatus != 'Closed')
+            name: 'الاسم: ${qsName.isNotEmpty ? qsName : ".............................."}',
+            sig: isQsRejected ? 'مرفوض' : (isQsDone ? 'معتمد' : 'بانتظار الاعتماد'),
+            date: qsDate.isNotEmpty ? 'التاريخ: $qsDate م' : 'التاريخ:   /   / 20م',
+            signatureBytes: isQsRejected
                 ? controller.rejectedSignatureBytes.value
-                : ((qmName.isNotEmpty || wasQmApproved || log.approvalStatus == 'Closed') ? controller.qmSignatureBytes.value : null),
-            isRejected: isQmRejected && log.approvalStatus != 'Closed',
-            isVoided: log.approvalStatus == 'Closed' || wasQmApproved,
-            isApproved: !isQmRejected && (qmName.isNotEmpty || log.approvalStatus == 'Closed') && !wasQmApproved,
+                : (isQsDone ? controller.qsSignatureBytes.value : null),
+            isRejected: isQsRejected,
+            isApproved: isQsDone,
           ),
           _buildReportSignatureCell(
-            name: 'الاسم: ${gmName.isNotEmpty ? gmName : ".............................."}',
-            sig: log.approvalStatus == 'Closed'
+            name: 'الاسم: ${qmName.isNotEmpty ? qmName : ".............................."}',
+            sig: isClosed
                 ? 'معتمد بعد إجراء تصحيحي'
-                : (gmName.isNotEmpty ? (isGmRejected ? 'مرفوض' : 'معتمد') : 'بانتظار الاعتماد'),
-            date: log.approvalStatus == 'Closed'
-                ? 'التاريخ: ${gmDate.isNotEmpty ? gmDate : "معتمد بعد إجراء تصحيحي"} م'
-                : (gmDate.isNotEmpty ? 'التاريخ: $gmDate م' : 'التاريخ:   /   / 20م'),
-            signatureBytes: (isGmRejected && log.approvalStatus != 'Closed') ? controller.rejectedSignatureBytes.value : controller.gmSignatureBytes.value,
-            isRejected: isGmRejected && log.approvalStatus != 'Closed',
-            isApproved: log.approvalStatus == 'Closed' || (gmName.isNotEmpty && !isGmRejected),
+                : (qmName.isNotEmpty ? (isQmRejected ? 'مرفوض' : 'معتمد') : 'بانتظار الاعتماد'),
+            date: isClosed
+                ? 'التاريخ: ${qmDate.isNotEmpty ? qmDate : "معتمد بعد إجراء تصحيحي"} م'
+                : (qmDate.isNotEmpty ? 'التاريخ: $qmDate م' : 'التاريخ:   /   / 20م'),
+            signatureBytes: (isQmRejected && !isClosed)
+                ? controller.rejectedSignatureBytes.value
+                : (isQmDone ? controller.qmSignatureBytes.value : null),
+            isRejected: isQmRejected && !isClosed,
+            isApproved: isClosed || (qmName.isNotEmpty && !isQmRejected),
           ),
         ]),
       ],

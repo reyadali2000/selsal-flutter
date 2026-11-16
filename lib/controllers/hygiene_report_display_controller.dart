@@ -26,7 +26,9 @@ class HygieneReportDisplayController extends GetxController {
   String reportTime = '';
   String supervisorName = '';
 
-  final approvalStatus = 'Pending_QM'.obs;
+  final approvalStatus = 'Pending_QS'.obs;
+  final qsApprovedBy = Rx<String?>(null);
+  final qsApprovedAt = Rx<DateTime?>(null);
   final qmApprovedBy = Rx<String?>(null);
   final qmApprovedAt = Rx<DateTime?>(null);
   final gmApprovedBy = Rx<String?>(null);
@@ -50,6 +52,7 @@ class HygieneReportDisplayController extends GetxController {
   final rejectionCount = 0.obs;
 
   final inspectorSignatureBytes = Rx<Uint8List?>(null);
+  final qsSignatureBytes = Rx<Uint8List?>(null);
   final qmSignatureBytes = Rx<Uint8List?>(null);
   final gmSignatureBytes = Rx<Uint8List?>(null);
   final rejectedSignatureBytes = Rx<Uint8List?>(null);
@@ -99,7 +102,30 @@ class HygieneReportDisplayController extends GetxController {
         if (rawShift != null && rawShift.trim().isNotEmpty) {
           shiftName.value = rawShift.trim();
         }
-        approvalStatus.value = (report['approval_status'] ?? report['approvalStatus'])?.toString() ?? 'Pending_QM';
+        approvalStatus.value = (report['approval_status'] ?? report['approvalStatus'])?.toString() ?? 'Pending_QS';
+        final rawApprovalsList = (apiData['approvals'] ?? apiData['Approvals']) as List?;
+        final rawApprovals = rawApprovalsList?.map((e) => Map<String, dynamic>.from(e as Map)).toList() ?? [];
+        String? parsedQsBy = (report['qs_approved_by'] ?? report['qsApprovedBy'])?.toString();
+        DateTime? parsedQsAt = DateTime.tryParse((report['qs_approved_at'] ?? report['qsApprovedAt'])?.toString() ?? '');
+        if (parsedQsBy == null || parsedQsBy.isEmpty) {
+          for (final ap in rawApprovals) {
+            final stepName = (ap['step_name'] ?? ap['stepName'])?.toString() ?? '';
+            final newStatus = (ap['new_status'] ?? ap['newStatus'])?.toString() ?? '';
+            final action = (ap['action'] ?? ap['Action'])?.toString() ?? '';
+            if (stepName.contains('مشرف الجودة') || (newStatus == 'Pending_QM' && action == 'Approved')) {
+              final actedName = (ap['acted_by_name'] ?? ap['actedByName'] ?? ap['acted_by'] ?? ap['actedBy'])?.toString();
+              if (actedName != null && actedName.isNotEmpty) {
+                parsedQsBy = actedName;
+                final actedAtStr = (ap['acted_at'] ?? ap['actedAt'])?.toString();
+                if (actedAtStr != null) parsedQsAt = DateTime.tryParse(actedAtStr);
+              }
+            }
+          }
+        }
+        if (parsedQsBy != null && parsedQsBy.isNotEmpty) {
+          qsApprovedBy.value = parsedQsBy;
+          qsApprovedAt.value = parsedQsAt;
+        }
         qmApprovedBy.value = (report['qm_approved_by'] ?? report['qmApprovedBy'])?.toString();
         final qmAtStr = (report['qm_approved_at'] ?? report['qmApprovedAt'])?.toString();
         qmApprovedAt.value = qmAtStr != null ? DateTime.tryParse(qmAtStr) : null;
@@ -266,6 +292,23 @@ class HygieneReportDisplayController extends GetxController {
           status: approvalStatus.value,
         );
 
+        // مشرف الجودة
+        final qsSigner = qsApprovedBy.value;
+        if (qsSigner != null && qsSigner.isNotEmpty) {
+          final isQsSession = sessionUserId != null &&
+              (qsSigner == session?.formattedSignerName ||
+                  qsSigner == session?.currentUserName.value ||
+                  (sessionUser != null && sessionUser.fullName.isNotEmpty && qsSigner.contains(sessionUser.fullName)));
+          qsSignatureBytes.value = await sigService.getSignatureBytesForUser(
+            userId: isQsSession ? sessionUserId : null,
+            branchId: branchId.value,
+            userName: qsSigner,
+            userPosition: 'مشرف الجودة',
+          );
+        } else {
+          qsSignatureBytes.value = null;
+        }
+
         // مدير الجودة: إذا كان معتمداً سابقاً أو كان الرافض هو مدير الجودة حصراً
         final qmSigner = (qmApprovedBy.value != null && qmApprovedBy.value!.isNotEmpty)
             ? qmApprovedBy.value
@@ -283,6 +326,7 @@ class HygieneReportDisplayController extends GetxController {
                   (sessionUser != null && sessionUser.fullName.isNotEmpty && qmSigner.contains(sessionUser.fullName)));
           qmSignatureBytes.value = await sigService.getSignatureBytesForUser(
             userId: isQmSession ? sessionUserId : null,
+            branchId: branchId.value,
             userName: qmSigner,
             userPosition: 'مدير الجودة',
           );
@@ -301,6 +345,7 @@ class HygieneReportDisplayController extends GetxController {
                   (sessionUser != null && sessionUser.fullName.isNotEmpty && gmApprover.contains(sessionUser.fullName)));
           gmSignatureBytes.value = await sigService.getSignatureBytesForUser(
             userId: isGmSession ? sessionUserId : null,
+            branchId: branchId.value,
             userName: gmApprover,
             userPosition: 'مدير المصنع',
           );
@@ -324,6 +369,7 @@ class HygieneReportDisplayController extends GetxController {
               status: rejStatus,
             );
             rejectedSignatureBytes.value = await sigService.getSignatureBytesForUser(
+              branchId: branchId.value,
               userName: rejector,
               userPosition: isGmRejector ? 'مدير المصنع' : 'مدير الجودة',
             );
@@ -338,6 +384,112 @@ class HygieneReportDisplayController extends GetxController {
       Get.snackbar('خطأ', 'تعذر تحميل التقرير: $error');
     } finally {
       isLoading.value = false;
+    }
+  }
+
+  Future<void> approveByQualitySupervisor() async {
+    final session = UserSessionService.to;
+    if (!session.canApproveQSupervisor) {
+      Get.snackbar(
+        'غير مصرح',
+        'لا تملك صلاحية اعتماد مشرف الجودة في حسابك الحالي',
+        backgroundColor: Colors.red.shade700,
+        colorText: Colors.white,
+      );
+      return;
+    }
+    if (!session.canApproveBranchData(reportBranchId)) {
+      Get.snackbar(
+        'غير مصرح',
+        'لا يمكنك اعتماد أو رفض تقارير فرع آخر غير مسند إليك',
+        backgroundColor: Colors.red.shade700,
+        colorText: Colors.white,
+      );
+      return;
+    }
+    if (!ApprovalStatus.canTransition(approvalStatus.value, 'Pending_QM')) {
+      Get.snackbar(
+        'تنبيه',
+        'لا يمكن اعتماد التقرير في حالته الحالية (${ApprovalStatus.label(approvalStatus.value)})',
+        backgroundColor: Colors.orange.shade800,
+        colorText: Colors.white,
+      );
+      return;
+    }
+
+    final qsName = session.currentUserName.value.isNotEmpty
+        ? session.currentUserName.value
+        : 'مشرف الجودة';
+    final qsFull = '$qsName (مشرف الجودة)';
+
+    try {
+      if (Get.isRegistered<HygieneApiService>()) {
+        try {
+          final res = await HygieneApiService.to.updateStatusWithResponse(
+            reportId,
+            'Pending_QM',
+            approvedBy: qsFull,
+          );
+          if (!res.isSuccess) {
+            Get.snackbar(
+              'تعذر الاعتماد من الخادم',
+              res.message.isNotEmpty ? res.message : 'رفض الخادم اعتماد تقرير النظافة',
+              backgroundColor: Colors.redAccent,
+              colorText: Colors.white,
+            );
+            return;
+          }
+        } catch (e) {
+          debugPrint('API Hygiene updateStatus QS error: $e');
+          Get.snackbar(
+            'خطأ في الاتصال',
+            'تعذر الاتصال بالخادم: $e',
+            backgroundColor: Colors.redAccent,
+            colorText: Colors.white,
+          );
+          return;
+        }
+      }
+
+      qsApprovedBy.value = qsFull;
+      qsApprovedAt.value = DateTime.now();
+
+      await DatabaseHelper.instance.updateHygieneReportApproval(
+        reportId: reportId,
+        approvalStatus: 'Pending_QM',
+      );
+
+      await loadReport();
+
+      if (Get.isRegistered<NotificationService>()) {
+        await NotificationService.to.sendNotification(
+          title: 'تقرير نظافة شخصية بانتظار اعتماد مدير الجودة',
+          body: 'قام مشرف الجودة ($qsName) باعتماد فحص النظافة الشخصية (رقم #$reportId) وهو بانتظار اعتماد مدير الجودة.',
+          reportId: reportId,
+          reportCategory: 'Hygiene',
+          targetRole: 'QualityManager',
+          branchId: reportBranchId,
+        );
+        await NotificationService.to.sendNotification(
+          title: 'تم اعتماد تقرير النظافة الشخصية من مشرف الجودة ✓',
+          body: 'قام مشرف الجودة ($qsName) باعتماد فحص النظافة الشخصية (رقم #$reportId) وتم تحويله لمدير الجودة.',
+          reportId: reportId,
+          reportCategory: 'Hygiene',
+          targetRole: 'QualitySpecialist',
+          branchId: reportBranchId,
+        );
+      }
+
+      Get.snackbar(
+        'تم الاعتماد بنجاح',
+        'تم اعتماد التقرير من قبل مشرف الجودة وتحويله لمدير الجودة للاعتماد النهائي',
+        backgroundColor: Colors.green.shade600,
+        colorText: Colors.white,
+        snackPosition: SnackPosition.TOP,
+      );
+    } catch (e) {
+      Get.snackbar('خطأ', 'فشل تحديث حالة الاعتماد: $e',
+          backgroundColor: Colors.redAccent, colorText: Colors.white);
     }
   }
 
@@ -361,7 +513,7 @@ class HygieneReportDisplayController extends GetxController {
       );
       return;
     }
-    if (!ApprovalStatus.canTransition(approvalStatus.value, 'Pending_GM')) {
+    if (!ApprovalStatus.canTransition(approvalStatus.value, 'Approved')) {
       Get.snackbar(
         'تنبيه',
         'لا يمكن اعتماد التقرير في حالته الحالية (${ApprovalStatus.label(approvalStatus.value)})',
@@ -380,7 +532,7 @@ class HygieneReportDisplayController extends GetxController {
         try {
           final res = await HygieneApiService.to.updateStatusWithResponse(
             reportId,
-            'Pending_GM',
+            'Approved',
             approvedBy: '$qmName (مدير الجودة)',
           );
           if (!res.isSuccess) {
@@ -406,7 +558,7 @@ class HygieneReportDisplayController extends GetxController {
 
       await DatabaseHelper.instance.updateHygieneReportApproval(
         reportId: reportId,
-        approvalStatus: 'Pending_GM',
+        approvalStatus: 'Approved',
         qmApprovedBy: '$qmName (مدير الجودة)',
         qmApprovedAt: DateTime.now(),
       );
@@ -415,26 +567,26 @@ class HygieneReportDisplayController extends GetxController {
 
       if (Get.isRegistered<NotificationService>()) {
         await NotificationService.to.sendNotification(
-          title: 'تقرير نظافة شخصية بانتظار الاعتماد النهائي',
-          body: 'قام مدير الجودة ($qmName) باعتماد فحص النظافة الشخصية (رقم #$reportId) وهو بانتظار اعتماد مدير المصنع.',
-          reportId: reportId,
-          reportCategory: 'Hygiene',
-          targetRole: 'FactoryManager',
-          branchId: reportBranchId,
-        );
-        await NotificationService.to.sendNotification(
-          title: 'تم اعتماد تقرير النظافة الشخصية من مدير الجودة ✓',
-          body: 'قام مدير الجودة ($qmName) باعتماد فحص النظافة الشخصية (رقم #$reportId) وتم تحويله للاعتماد النهائي.',
+          title: 'تم الاعتماد النهائي لتقرير النظافة الشخصية ✓',
+          body: 'قام مدير الجودة ($qmName) بالاعتماد النهائي لفحص النظافة الشخصية (رقم #$reportId).',
           reportId: reportId,
           reportCategory: 'Hygiene',
           targetRole: 'QualitySpecialist',
           branchId: reportBranchId,
         );
+        await NotificationService.to.sendNotification(
+          title: 'تم الاعتماد النهائي لتقرير النظافة الشخصية ✓',
+          body: 'قام مدير الجودة ($qmName) بالاعتماد النهائي لفحص النظافة الشخصية (رقم #$reportId).',
+          reportId: reportId,
+          reportCategory: 'Hygiene',
+          targetRole: 'QualitySupervisor',
+          branchId: reportBranchId,
+        );
       }
 
       Get.snackbar(
-        'تم الاعتماد بنجاح',
-        'تم اعتماد التقرير من قبل مدير الجودة وتحويله لمدير المصنع للاعتماد النهائي',
+        'تم الاعتماد النهائي بنجاح',
+        'تم اعتماد التقرير نهائياً من قبل مدير الجودة',
         backgroundColor: Colors.green.shade600,
         colorText: Colors.white,
         snackPosition: SnackPosition.TOP,
@@ -592,6 +744,14 @@ class HygieneReportDisplayController extends GetxController {
           );
         } catch (e) {
           debugPrint('API Hygiene reject updateStatus error: $e');
+          Get.snackbar(
+            'تعذر تنفيذ الإجراء من الخادم',
+            e.toString().replaceFirst('Exception: ', ''),
+            backgroundColor: Colors.red.shade700,
+            colorText: Colors.white,
+            snackPosition: SnackPosition.TOP,
+          );
+          return;
         }
       }
 
@@ -652,7 +812,7 @@ class HygieneReportDisplayController extends GetxController {
     }
   }
 
-  /// اعتماد الإجراء التصحيحي من قبل مدير الجودة ورفعه لمدير المصنع
+  /// اعتماد الإجراء التصحيحي من قبل مدير الجودة وإغلاق التقرير نهائياً
   Future<void> qmApproveCorrectiveAction(String notes) async {
     final session = UserSessionService.to;
     if (!session.canApproveQM || !session.canApproveBranchData(reportBranchId)) {
@@ -670,20 +830,32 @@ class HygieneReportDisplayController extends GetxController {
         try {
           await HygieneApiService.to.updateStatus(
             reportId,
-            'Pending_GM_Decision',
+            'Closed',
             approvedBy: qmFull,
+            gmDecision: 'Approved',
+            gmDecisionBy: qmFull,
             gmDecisionNotes: notes,
           );
         } catch (e) {
           debugPrint('API Hygiene qmApproveCorrectiveAction error: $e');
+          Get.snackbar(
+            'تعذر تنفيذ الإجراء من الخادم',
+            e.toString().replaceFirst('Exception: ', ''),
+            backgroundColor: Colors.red.shade700,
+            colorText: Colors.white,
+            snackPosition: SnackPosition.TOP,
+          );
+          return;
         }
       }
 
       await DatabaseHelper.instance.updateHygieneReportApproval(
         reportId: reportId,
-        approvalStatus: 'Pending_GM_Decision',
-        qmApprovedBy: qmName,
+        approvalStatus: 'Closed',
+        qmApprovedBy: qmFull,
         qmApprovedAt: now,
+        gmDecision: 'Approved',
+        gmDecisionBy: qmFull,
         gmDecisionNotes: notes,
       );
 
@@ -691,18 +863,18 @@ class HygieneReportDisplayController extends GetxController {
 
       if (Get.isRegistered<NotificationService>()) {
         await NotificationService.to.sendNotification(
-          title: 'إجراء تصحيحي معتمد من الجودة وبانتظار قرار مدير المصنع',
-          body: 'اعتمد $qmFull الإجراء التصحيحي لتقرير النظافة (رقم #$reportId) وتم رفعه لمدير المصنع للقرار النهائي.',
+          title: 'تم اعتماد الإجراء التصحيحي وإغلاق تقرير النظافة ✓',
+          body: 'اعتمد $qmFull الإجراء التصحيحي لتقرير النظافة (رقم #$reportId) وتم إغلاقه نهائياً.',
           reportId: reportId,
           reportCategory: 'Hygiene',
-          targetRole: 'FactoryManager',
+          targetRole: 'QualitySpecialist',
           branchId: reportBranchId,
         );
       }
 
       Get.snackbar(
-        'تم اعتماد مدير الجودة للإجراء التصحيحي',
-        'تم رفع الإجراء التصحيحي إلى مدير المصنع لاتخاذ القرار النهائي',
+        'تم اعتماد الإجراء التصحيحي وإغلاق التقرير',
+        'تم اعتماد الإجراء التصحيحي من مدير الجودة وإغلاق التقرير نهائياً',
         backgroundColor: Colors.teal.shade700,
         colorText: Colors.white,
         snackPosition: SnackPosition.TOP,
@@ -744,6 +916,14 @@ class HygieneReportDisplayController extends GetxController {
           );
         } catch (e) {
           debugPrint('API Hygiene qmRejectCorrectiveAction error: $e');
+          Get.snackbar(
+            'تعذر تنفيذ الإجراء من الخادم',
+            e.toString().replaceFirst('Exception: ', ''),
+            backgroundColor: Colors.red.shade700,
+            colorText: Colors.white,
+            snackPosition: SnackPosition.TOP,
+          );
+          return;
         }
       }
 
@@ -824,6 +1004,14 @@ class HygieneReportDisplayController extends GetxController {
           );
         } catch (e) {
           debugPrint('API Hygiene gmApprove error: $e');
+          Get.snackbar(
+            'تعذر تنفيذ الإجراء من الخادم',
+            e.toString().replaceFirst('Exception: ', ''),
+            backgroundColor: Colors.red.shade700,
+            colorText: Colors.white,
+            snackPosition: SnackPosition.TOP,
+          );
+          return;
         }
       }
 
@@ -894,6 +1082,14 @@ class HygieneReportDisplayController extends GetxController {
           );
         } catch (e) {
           debugPrint('API Hygiene gmReject error: $e');
+          Get.snackbar(
+            'تعذر تنفيذ الإجراء من الخادم',
+            e.toString().replaceFirst('Exception: ', ''),
+            backgroundColor: Colors.red.shade700,
+            colorText: Colors.white,
+            snackPosition: SnackPosition.TOP,
+          );
+          return;
         }
       }
 
@@ -957,6 +1153,14 @@ class HygieneReportDisplayController extends GetxController {
           );
         } catch (e) {
           debugPrint('API Hygiene submitCorrectiveAction error: $e');
+          Get.snackbar(
+            'تعذر تنفيذ الإجراء من الخادم',
+            e.toString().replaceFirst('Exception: ', ''),
+            backgroundColor: Colors.red.shade700,
+            colorText: Colors.white,
+            snackPosition: SnackPosition.TOP,
+          );
+          return;
         }
       }
 
@@ -1003,11 +1207,14 @@ class HygieneReportDisplayController extends GetxController {
       branchName: branchName,
       shiftName: shiftName.value,
       approvalStatus: approvalStatus.value,
+      qsApprovedBy: qsApprovedBy.value,
+      qsApprovedAt: qsApprovedAt.value,
       qmApprovedBy: qmApprovedBy.value,
       qmApprovedAt: qmApprovedAt.value,
       gmApprovedBy: gmApprovedBy.value,
       gmApprovedAt: gmApprovedAt.value,
       inspectorSignatureBytes: inspectorSignatureBytes.value,
+      qsSignatureBytes: qsSignatureBytes.value,
       qmSignatureBytes: qmSignatureBytes.value,
       gmSignatureBytes: gmSignatureBytes.value,
       rejectedSignatureBytes: rejectedSignatureBytes.value,

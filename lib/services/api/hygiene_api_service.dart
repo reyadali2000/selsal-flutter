@@ -89,31 +89,32 @@ class HygieneApiService extends GetxService {
     String? gmDecisionNotes,
     int? rejectionCount,
   }) async {
-    final body = <String, dynamic>{
-      'status': status,
-      if (approvedBy != null) 'approvedBy': approvedBy,
-      if (rejectionReason != null) 'rejectionReason': rejectionReason,
-      if (rejectionCategory != null) 'rejectionCategory': rejectionCategory,
-      if (severityLevel != null) 'severityLevel': severityLevel,
-      if (rejectionNotes != null) 'rejectionNotes': rejectionNotes,
-      if (affectedProducts != null) 'affectedProducts': affectedProducts,
-      if (immediateAction != null) 'immediateAction': immediateAction,
-      if (correctiveAction != null) 'correctiveAction': correctiveAction,
-      if (correctiveOwner != null) 'correctiveOwner': correctiveOwner,
-      if (correctiveDueDate != null) 'correctiveDueDate': correctiveDueDate,
-      if (gmDecision != null) 'gmDecision': gmDecision,
-      if (gmDecisionBy != null) 'gmDecisionBy': gmDecisionBy,
-      if (gmDecisionNotes != null) 'gmDecisionNotes': gmDecisionNotes,
-      if (rejectionCount != null) 'rejectionCount': rejectionCount,
-    };
-    final response = await _client.writeQueued(
-      'PUT',
-      '/Hygiene/reports/$id/status',
-      body: body,
-      entityType: 'hygiene_status',
-      entityId: id,
+    final response = await updateStatusWithResponse(
+      id,
+      status,
+      approvedBy: approvedBy,
+      rejectionReason: rejectionReason,
+      rejectionCategory: rejectionCategory,
+      severityLevel: severityLevel,
+      rejectionNotes: rejectionNotes,
+      affectedProducts: affectedProducts,
+      immediateAction: immediateAction,
+      correctiveAction: correctiveAction,
+      correctiveOwner: correctiveOwner,
+      correctiveDueDate: correctiveDueDate,
+      gmDecision: gmDecision,
+      gmDecisionBy: gmDecisionBy,
+      gmDecisionNotes: gmDecisionNotes,
+      rejectionCount: rejectionCount,
     );
-    return response.isSuccess;
+    if (!response.isSuccess) {
+      throw Exception(
+        response.message.isNotEmpty
+            ? response.message
+            : 'رفض الخادم تحديث حالة التقرير (${response.statusCode})',
+      );
+    }
+    return true;
   }
 
   /// الاسم المتوافق لتحديث الاعتماد مع استرجاع ApiResponse
