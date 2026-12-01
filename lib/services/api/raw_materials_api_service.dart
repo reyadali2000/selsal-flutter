@@ -195,20 +195,29 @@ class RawMaterialsApiService extends GetxService {
 
   /// حفظ أو رفع تقرير فحص مواد أولية (يدعم العمل أوفلاين والمزامنة التلقائية)
   Future<int?> saveReport(Map<String, dynamic> report, List<Map<String, dynamic>> items) async {
+    final rawId = report['id'];
+    final int localEntityId = (rawId is int && rawId != 0)
+        ? rawId
+        : -DateTime.now().millisecondsSinceEpoch;
+    final payloadReport = Map<String, dynamic>.from(report);
+    if (rawId is int && rawId < 0) {
+      payloadReport['id'] = null;
+    }
+
     final body = {
-      'report': report,
+      'report': payloadReport,
       'items': items,
     };
     final response = await _client.writeQueued(
       'POST',
       '/RawMaterials/reports',
       body: body,
-      entityType: 'raw_material_report',
-      entityId: report['id'] is int ? report['id'] as int : null,
+      entityType: 'raw_materials_report',
+      entityId: localEntityId,
     );
     if (response.isSuccess) {
       if (response.wasQueuedOffline) {
-        return (report['id'] is int && (report['id'] as int) > 0) ? report['id'] as int : null;
+        return localEntityId;
       }
       if (response.data is int) return response.data as int;
       if (response.data is Map && response.data['id'] != null) {
@@ -217,7 +226,7 @@ class RawMaterialsApiService extends GetxService {
         if (idVal is String) return int.tryParse(idVal);
       }
       if (response.data is String) return int.tryParse(response.data.toString());
-      return (report['id'] is int && (report['id'] as int) > 0) ? report['id'] as int : null;
+      return (rawId is int && rawId > 0) ? rawId : null;
     }
     return null;
   }

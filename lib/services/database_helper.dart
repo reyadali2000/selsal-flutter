@@ -1040,11 +1040,34 @@ class DatabaseHelper {
     return result.map((json) => TestParameter.fromJson(json)).toList();
   }
 
+  Future<void> _enforceChlorineLimits(DatabaseExecutor db) async {
+    await db.rawUpdate('''
+      UPDATE QualityStandards
+      SET min_value = 0.0, max_value = 0.5
+      WHERE parameter_id IN (
+        SELECT id FROM TestParameters
+        WHERE (LOWER(name_ar) LIKE '%chlorine%' OR name_ar LIKE '%كلور%')
+          AND LOWER(name_ar) NOT LIKE '%chloride%'
+          AND name_ar NOT LIKE '%كلورايد%'
+          AND name_ar NOT LIKE '%كلوريد%'
+      )
+    ''');
+    await db.rawUpdate('''
+      UPDATE QualityStandards
+      SET min_value = 0.0, max_value = 1.5
+      WHERE parameter_id IN (
+        SELECT id FROM TestParameters
+        WHERE LOWER(name_ar) LIKE '%fluoride%' OR name_ar LIKE '%فلورايد%'
+      )
+    ''');
+  }
+
   Future<List<QualityStandard>> getQualityStandards(
     int? productId,
     String waterType,
   ) async {
     final db = await instance.database;
+    await _enforceChlorineLimits(db);
     if (productId != null) {
       final result = await db.query(
         'QualityStandards',
@@ -1115,6 +1138,7 @@ class DatabaseHelper {
         );
       }
       await batch.commit(noResult: true);
+      await _enforceChlorineLimits(txn);
     });
   }
 
@@ -1122,14 +1146,14 @@ class DatabaseHelper {
   // عمليات حفظ واسترجاع التقارير
   // =====================================
 
-  Future<void> saveWaterQualityReport(
+  Future<int> saveWaterQualityReport(
     WaterQualityLog log,
     List<WaterQualityResult> results,
   ) async {
     final db = await instance.database;
     await _ensureWaterQualityColumns(db);
 
-    await db.transaction((txn) async {
+    return await db.transaction<int>((txn) async {
       final logData = log.toJson();
       int logId;
 
@@ -1173,9 +1197,14 @@ class DatabaseHelper {
           logId = log.id!;
         }
       } else {
-        // New record
-        logData.remove('id');
-        logId = await txn.insert('WaterQualityLogs', logData);
+        // New offline/local record: assign a negative ID to prevent collision with SQL Server IDs
+        logId = -DateTime.now().millisecondsSinceEpoch;
+        logData['id'] = logId;
+        await txn.insert(
+          'WaterQualityLogs',
+          logData,
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
       }
 
       // حفظ النتائج مع ضمان وجود المعيار لتفادي فشل الـ Foreign Key
@@ -1198,6 +1227,7 @@ class DatabaseHelper {
         resultData.remove('id');
         await txn.insert('WaterQualityResults', resultData);
       }
+      return logId;
     });
   }
 
@@ -1312,6 +1342,26 @@ class DatabaseHelper {
         [newServerId, oldLocalId],
       );
     });
+  }
+
+  /// جلب سجلات التقرير الديناميكي من قاعدة البيانات المحلية (SQLite)
+  Future<List<DynamicReportRecord>> getLocalDynamicReportRecords({
+    required int reportId,
+    int? branchId,
+  }) async {
+    final db = await database;
+    await _ensureDynamicReportTables(db);
+    final rows = await db.query(
+      'dr_records',
+      where: branchId != null && branchId > 0
+          ? 'report_id = ? AND (branch_id = ? OR branch_id IS NULL)'
+          : 'report_id = ?',
+      whereArgs: branchId != null && branchId > 0
+          ? [reportId, branchId]
+          : [reportId],
+      orderBy: 'created_at DESC',
+    );
+    return rows.map((r) => DynamicReportRecord.fromMap(r)).toList();
   }
 
   /// تحديث المعرف المؤقت لتقرير فحص المياه ونتائجه إلى المعرف الجديد من السيرفر
@@ -2003,7 +2053,11 @@ class DatabaseHelper {
     return total;
   }
 
-  Future<Map<String, dynamic>> getWeeklyDailyStats({int? branchId}) async {
+  Future<Map<String, dynamic>> getWeeklyDailyStats({
+    int? branchId,
+    bool includeWater = true,
+    bool includeDynamic = true,
+  }) async {
     final db = await instance.database;
     final now = DateTime.now();
 
@@ -2024,8 +2078,12 @@ class DatabaseHelper {
     String branchFilter = '';
     List<dynamic> branchArg = [];
     if (branchId != null && branchId > 0) {
-      branchFilter = ' AND (branch_id = ? OR branch_id IS NULL)';
-      branchArg = [branchId];
+      if (branchId == 1) {
+        branchFilter = ' AND (branch_id = 1 OR branch_id IS NULL)';
+      } else {
+        branchFilter = ' AND branch_id = ?';
+        branchArg = [branchId];
+      }
     }
 
     for (int i = 6; i >= 0; i--) {
@@ -2033,17 +2091,23 @@ class DatabaseHelper {
       final dateStr =
           '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
 
-      final wqRes = await db.rawQuery(
-        'SELECT COUNT(*) as c FROM WaterQualityLogs WHERE substr(created_at, 1, 10) = ?$branchFilter',
-        [dateStr, ...branchArg],
-      );
-      final wqCount = Sqflite.firstIntValue(wqRes) ?? 0;
+      int wqCount = 0;
+      if (includeWater) {
+        final wqRes = await db.rawQuery(
+          'SELECT COUNT(*) as c FROM WaterQualityLogs WHERE substr(created_at, 1, 10) = ?$branchFilter',
+          [dateStr, ...branchArg],
+        );
+        wqCount = Sqflite.firstIntValue(wqRes) ?? 0;
+      }
 
-      final drRes = await db.rawQuery(
-        'SELECT COUNT(*) as c FROM dr_records WHERE substr(created_at, 1, 10) = ?$branchFilter',
-        [dateStr, ...branchArg],
-      );
-      final drCount = Sqflite.firstIntValue(drRes) ?? 0;
+      int drCount = 0;
+      if (includeDynamic) {
+        final drRes = await db.rawQuery(
+          'SELECT COUNT(*) as c FROM dr_records WHERE substr(created_at, 1, 10) = ?$branchFilter',
+          [dateStr, ...branchArg],
+        );
+        drCount = Sqflite.firstIntValue(drRes) ?? 0;
+      }
 
       final total = wqCount + drCount;
       thisWeekTotal += total;
@@ -2061,17 +2125,23 @@ class DatabaseHelper {
       final dateStr =
           '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
 
-      final wqRes = await db.rawQuery(
-        'SELECT COUNT(*) as c FROM WaterQualityLogs WHERE substr(created_at, 1, 10) = ?$branchFilter',
-        [dateStr, ...branchArg],
-      );
-      final wqCount = Sqflite.firstIntValue(wqRes) ?? 0;
+      int wqCount = 0;
+      if (includeWater) {
+        final wqRes = await db.rawQuery(
+          'SELECT COUNT(*) as c FROM WaterQualityLogs WHERE substr(created_at, 1, 10) = ?$branchFilter',
+          [dateStr, ...branchArg],
+        );
+        wqCount = Sqflite.firstIntValue(wqRes) ?? 0;
+      }
 
-      final drRes = await db.rawQuery(
-        'SELECT COUNT(*) as c FROM dr_records WHERE substr(created_at, 1, 10) = ?$branchFilter',
-        [dateStr, ...branchArg],
-      );
-      final drCount = Sqflite.firstIntValue(drRes) ?? 0;
+      int drCount = 0;
+      if (includeDynamic) {
+        final drRes = await db.rawQuery(
+          'SELECT COUNT(*) as c FROM dr_records WHERE substr(created_at, 1, 10) = ?$branchFilter',
+          [dateStr, ...branchArg],
+        );
+        drCount = Sqflite.firstIntValue(drRes) ?? 0;
+      }
 
       prevWeekTotal += (wqCount + drCount);
     }
@@ -2100,7 +2170,11 @@ class DatabaseHelper {
     };
   }
 
-  Future<Map<String, dynamic>> getShiftDistribution({int? branchId}) async {
+  Future<Map<String, dynamic>> getShiftDistribution({
+    int? branchId,
+    bool includeWater = true,
+    bool includeDynamic = true,
+  }) async {
     final db = await instance.database;
 
     // جلب ورديات المصنع من جدول Shifts
@@ -2126,22 +2200,38 @@ class DatabaseHelper {
 
       final branchCondition =
           (branchId != null && branchId > 0)
-              ? ' AND (branch_id = $branchId OR branch_id IS NULL)'
+              ? (branchId == 1
+                  ? ' AND (branch_id = 1 OR branch_id IS NULL)'
+                  : ' AND branch_id = $branchId')
               : '';
       int count = 0;
-      try {
-        final countRes = await db.rawQuery(
-          'SELECT COUNT(*) as c FROM dr_records WHERE shift_name = ?$branchCondition',
-          [sName],
-        );
-        count = Sqflite.firstIntValue(countRes) ?? 0;
-      } catch (_) {}
+      if (includeDynamic) {
+        try {
+          final countRes = await db.rawQuery(
+            'SELECT COUNT(*) as c FROM dr_records WHERE shift_name = ?$branchCondition',
+            [sName],
+          );
+          count = Sqflite.firstIntValue(countRes) ?? 0;
+        } catch (_) {}
+      }
 
-      final wqRes = await db.rawQuery(
-        'SELECT COUNT(*) as c FROM WaterQualityLogs WHERE (shift_name = ? OR shift_id = ?)$branchCondition',
-        [sName, sId],
-      );
-      final totalForShift = count + (Sqflite.firstIntValue(wqRes) ?? 0);
+      int wqCount = 0;
+      if (includeWater) {
+        final wqRes = await db.rawQuery(
+          'SELECT COUNT(*) as c FROM WaterQualityLogs WHERE (shift_name = ? OR shift_id = ?)$branchCondition',
+          [sName, sId],
+        );
+        wqCount = Sqflite.firstIntValue(wqRes) ?? 0;
+
+        try {
+          final rmRes = await db.rawQuery(
+            'SELECT COUNT(*) as c FROM RawMaterialReports WHERE (shift_name = ? OR shift_id = ?)$branchCondition',
+            [sName, sId],
+          );
+          wqCount += Sqflite.firstIntValue(rmRes) ?? 0;
+        } catch (_) {}
+      }
+      final totalForShift = count + wqCount;
 
       items.add({
         'id': sId,
@@ -2418,30 +2508,33 @@ class DatabaseHelper {
     for (var b in branches) {
       final bId = b['id'] as int;
       final bName = b['name'] as String;
+      final branchWhere =
+          bId == 1 ? '(branch_id = 1 OR branch_id IS NULL)' : 'branch_id = ?';
+      final branchArgs = bId == 1 ? <dynamic>[] : <dynamic>[bId];
 
       // عينات الفحص المائي
       final wqTotalRes = await db.rawQuery(
-        'SELECT COUNT(*) as c FROM WaterQualityLogs WHERE branch_id = ? OR branch_id IS NULL',
-        [bId],
+        'SELECT COUNT(*) as c FROM WaterQualityLogs WHERE $branchWhere',
+        branchArgs,
       );
       final wqTotal = Sqflite.firstIntValue(wqTotalRes) ?? 0;
 
       final wqCompRes = await db.rawQuery(
-        'SELECT COUNT(*) as c FROM WaterQualityLogs WHERE (branch_id = ? OR branch_id IS NULL) AND is_compliant = 1',
-        [bId],
+        'SELECT COUNT(*) as c FROM WaterQualityLogs WHERE $branchWhere AND is_compliant = 1',
+        branchArgs,
       );
       final wqComp = Sqflite.firstIntValue(wqCompRes) ?? 0;
 
       // تقارير الفحص الديناميكي
       final drTotalRes = await db.rawQuery(
-        'SELECT COUNT(*) as c FROM dr_records WHERE branch_id = ? OR branch_id IS NULL',
-        [bId],
+        'SELECT COUNT(*) as c FROM dr_records WHERE $branchWhere',
+        branchArgs,
       );
       final drTotal = Sqflite.firstIntValue(drTotalRes) ?? 0;
 
       final drAppRes = await db.rawQuery(
-        "SELECT COUNT(*) as c FROM dr_records WHERE (branch_id = ? OR branch_id IS NULL) AND approval_status = 'Approved'",
-        [bId],
+        "SELECT COUNT(*) as c FROM dr_records WHERE $branchWhere AND approval_status = 'Approved'",
+        branchArgs,
       );
       final drApp = Sqflite.firstIntValue(drAppRes) ?? 0;
 
@@ -2725,7 +2818,11 @@ class DatabaseHelper {
     final createdAt = DateTime.now().toIso8601String();
 
     final newReportId = await db.transaction<int>((transaction) async {
-      if (reportId != null && reportId > 0) {
+      final int effectiveReportId =
+          (reportId != null && reportId != 0)
+              ? reportId
+              : -DateTime.now().millisecondsSinceEpoch;
+      if (reportId != null && reportId != 0) {
         final logs = await transaction.query(
           'HygieneLogs',
           where: 'report_id = ?',
@@ -2768,7 +2865,7 @@ class DatabaseHelper {
               : 'مفتش الجودة';
 
       final reportRow = <String, dynamic>{
-        if (reportId != null && reportId > 0) 'id': reportId,
+        'id': effectiveReportId,
         'created_at': createdAt,
         'supervisor_name': actualSupervisorName,
         'employee_count': employees.length,
@@ -2780,13 +2877,12 @@ class DatabaseHelper {
         'shift_name': actualShiftName,
       };
 
-      final insertedId = await transaction.insert(
+      await transaction.insert(
         'HygieneReports',
         reportRow,
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
-      final newReportId =
-          (reportId != null && reportId > 0) ? reportId : insertedId;
+      final newReportId = effectiveReportId;
       final checklistAndItems = await _ensureHygieneChecklist(
         transaction,
         criteria,
@@ -3210,7 +3306,9 @@ class DatabaseHelper {
         accepted_quantity TEXT,
         rejected_quantity TEXT,
         branch_id INTEGER,
-        branch_name TEXT
+        branch_name TEXT,
+        shift_id INTEGER,
+        shift_name TEXT
       )
     ''');
 
@@ -3269,6 +3367,8 @@ class DatabaseHelper {
     await _safeAddColumn(db, 'RawMaterialReports', 'rejected_quantity', 'TEXT');
     await _safeAddColumn(db, 'RawMaterialReports', 'branch_id', 'INTEGER');
     await _safeAddColumn(db, 'RawMaterialReports', 'branch_name', 'TEXT');
+    await _safeAddColumn(db, 'RawMaterialReports', 'shift_id', 'INTEGER');
+    await _safeAddColumn(db, 'RawMaterialReports', 'shift_name', 'TEXT');
     await _safeAddColumn(
       db,
       'RawMaterialReports',
@@ -3326,7 +3426,14 @@ class DatabaseHelper {
           );
         }
       } else {
-        reportIdResult = await txn.insert('RawMaterialReports', reportMap);
+        reportIdResult = -DateTime.now().millisecondsSinceEpoch;
+        final insertMap = Map<String, dynamic>.from(reportMap);
+        insertMap['id'] = reportIdResult;
+        await txn.insert(
+          'RawMaterialReports',
+          insertMap,
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
       }
 
       // Insert General Results (Page 1)

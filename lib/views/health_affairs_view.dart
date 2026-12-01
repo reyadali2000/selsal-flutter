@@ -7,9 +7,12 @@ import '../services/user_session_service.dart';
 import 'hygiene_report_view.dart';
 import '../controllers/hygiene_report_controller.dart';
 import '../controllers/dynamic_reports_list_controller.dart';
+import '../services/report_frequency_service.dart';
 import '../routes/app_routes.dart';
+import '../widgets/report_frequency_filter_bar.dart';
 
 class HealthAffairsCategory {
+  final String frequencyKey;
   final String title;
   final IconData icon;
   final Color color;
@@ -17,6 +20,7 @@ class HealthAffairsCategory {
   final String permissionCode;
 
   HealthAffairsCategory({
+    required this.frequencyKey,
     required this.title,
     required this.icon,
     required this.color,
@@ -25,11 +29,19 @@ class HealthAffairsCategory {
   });
 }
 
-class HealthAffairsView extends StatelessWidget {
-  HealthAffairsView({super.key});
+class HealthAffairsView extends StatefulWidget {
+  const HealthAffairsView({super.key});
+
+  @override
+  State<HealthAffairsView> createState() => _HealthAffairsViewState();
+}
+
+class _HealthAffairsViewState extends State<HealthAffairsView> {
+  ReportFrequency _selectedFrequency = ReportFrequency.all;
 
   final List<HealthAffairsCategory> _categories = [
     HealthAffairsCategory(
+      frequencyKey: ReportFrequencyKeys.hygiene,
       title: 'فحص النظافة الشخصية',
       icon: Icons.clean_hands_rounded,
       color: Colors.teal,
@@ -54,8 +66,9 @@ class HealthAffairsView extends StatelessWidget {
             _buildHeader(),
             Expanded(
               child: Obx(() {
-                // الاشتراك في تغييرات الجلسة لتطبيق الإخفاء فوراً
+                // الاشتراك في تغييرات الجلسة وتصنيفات التقارير لتطبيق التحديث فوراً
                 UserSessionService.to.currentUser.value;
+                ReportFrequencyService.to.frequencies.length;
                 final session = UserSessionService.to;
 
                 final dynamicReports = dynamicController.reports.where((r) => r.isActive && r.categoryId == 2).toList();
@@ -74,6 +87,7 @@ class HealthAffairsView extends StatelessWidget {
                   if (!session.canFillDynamicReport(report.id!, report.categoryId)) continue;
                   allCategories.add(
                     HealthAffairsCategory(
+                      frequencyKey: ReportFrequencyKeys.dynamicReport(report.id!),
                       title: report.name,
                       icon: report.iconData,
                       color: DynamicReportColorHelper.getColor(report),
@@ -89,19 +103,69 @@ class HealthAffairsView extends StatelessWidget {
                   return _buildNoPermissionState();
                 }
 
-                return GridView.builder(
-                  padding: const EdgeInsets.only(left: 20, right: 20, top: 0, bottom: 100),
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: isWide ? 3 : 2,
-                    crossAxisSpacing: 16,
-                    mainAxisSpacing: 16,
-                    mainAxisExtent: 160,
-                  ),
-                  itemCount: allCategories.length,
-                  itemBuilder: (context, index) {
-                    final cat = allCategories[index];
-                    return _buildCategoryCard(context, cat);
-                  },
+                final visibleCategories = allCategories
+                    .where(
+                      (c) => ReportFrequencyService.to.matchesFilter(
+                        c.frequencyKey,
+                        _selectedFrequency,
+                      ),
+                    )
+                    .toList();
+
+                return Column(
+                  children: [
+                    ReportFrequencyFilterBar(
+                      selectedFrequency: _selectedFrequency,
+                      onChanged: (freq) =>
+                          setState(() => _selectedFrequency = freq),
+                      allItemKeys:
+                          allCategories.map((c) => c.frequencyKey).toList(),
+                      manageableItems: allCategories
+                          .map(
+                            (c) => ReportFrequencyTargetItem(
+                              key: c.frequencyKey,
+                              title: c.title,
+                              icon: c.icon,
+                              color: c.color,
+                            ),
+                          )
+                          .toList(),
+                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                    ),
+                    Expanded(
+                      child: visibleCategories.isEmpty
+                          ? Center(
+                              child: Text(
+                                'لا توجد تقارير في تصنيف "${_selectedFrequency.label}"',
+                                style: TextStyle(
+                                  fontFamily: 'Tajawal',
+                                  fontSize: 14,
+                                  color: Colors.grey.shade600,
+                                ),
+                              ),
+                            )
+                          : GridView.builder(
+                              padding: const EdgeInsets.only(
+                                left: 20,
+                                right: 20,
+                                top: 0,
+                                bottom: 100,
+                              ),
+                              gridDelegate:
+                                  SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: isWide ? 3 : 2,
+                                crossAxisSpacing: 16,
+                                mainAxisSpacing: 16,
+                                mainAxisExtent: 160,
+                              ),
+                              itemCount: visibleCategories.length,
+                              itemBuilder: (context, index) {
+                                final cat = visibleCategories[index];
+                                return _buildCategoryCard(context, cat);
+                              },
+                            ),
+                    ),
+                  ],
                 );
               }),
             ),
@@ -201,6 +265,14 @@ class HealthAffairsView extends StatelessWidget {
                   shape: BoxShape.circle,
                   color: cat.color.withValues(alpha: 0.05),
                 ),
+              ),
+            ),
+            Positioned(
+              left: 10,
+              top: 10,
+              child: ReportFrequencyBadge(
+                reportKey: cat.frequencyKey,
+                reportTitle: cat.title,
               ),
             ),
             Padding(

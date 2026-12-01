@@ -624,7 +624,7 @@ class RawWaterReportPdfGenerator {
       }
     }
 
-    final inspectorDateStr = DateFormat('yyyy/MM/dd').format(inspectorDate);
+    final inspectorDateStr = DynamicReportPdfGenerator.formatArabicDate(inspectorDate);
     final qsDateStr = qsApprovedAt != null ? DynamicReportPdfGenerator.formatArabicDate(qsApprovedAt) : '';
     final qmDateStr = isClosed
         ? (qmDate != null ? DynamicReportPdfGenerator.formatArabicDate(qmDate) : 'معتمد بعد إجراء تصحيحي')
@@ -687,7 +687,7 @@ class RawWaterReportPdfGenerator {
           _buildSignatureCell(
             rawName: inspectorName,
             statusText: inspectorStatusText,
-            date: 'التاريخ: $inspectorDateStr م',
+            date: 'التاريخ: $inspectorDateStr',
             ttf: ttf,
             ttfBold: ttfBold,
             signatureBytes: inspectorSignatureBytes,

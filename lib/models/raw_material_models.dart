@@ -285,6 +285,8 @@ class RawMaterialReport {
   // Approvals & Signatures
   final int? branchId;
   final String? branchName;
+  final int? shiftId;
+  final String? shiftName;
   String get effectiveBranchName => branchName != null && branchName!.isNotEmpty
       ? branchName!
       : (branchId == 2 ? 'مصنع سنحان' : 'مصنع أرتل');
@@ -317,6 +319,8 @@ class RawMaterialReport {
     this.id,
     this.branchId,
     this.branchName,
+    this.shiftId,
+    this.shiftName,
     required this.categoryKey,
     required this.annexCode,
     required this.annexTitle,
@@ -369,6 +373,8 @@ class RawMaterialReport {
     int? id,
     int? branchId,
     String? branchName,
+    int? shiftId,
+    String? shiftName,
     String? categoryKey,
     String? annexCode,
     String? annexTitle,
@@ -420,6 +426,8 @@ class RawMaterialReport {
       id: id ?? this.id,
       branchId: branchId ?? this.branchId,
       branchName: branchName ?? this.branchName,
+      shiftId: shiftId ?? this.shiftId,
+      shiftName: shiftName ?? this.shiftName,
       categoryKey: categoryKey ?? this.categoryKey,
       annexCode: annexCode ?? this.annexCode,
       annexTitle: annexTitle ?? this.annexTitle,
@@ -474,6 +482,8 @@ class RawMaterialReport {
       'id': id,
       'branch_id': branchId,
       'branch_name': branchName,
+      'shift_id': shiftId,
+      'shift_name': shiftName,
       'category_key': categoryKey,
       'annex_code': annexCode,
       'annex_title': annexTitle,
@@ -528,6 +538,8 @@ class RawMaterialReport {
       id: json['id'] as int?,
       branchId: json['branch_id'] as int? ?? (json['branchId'] as int?),
       branchName: json['branch_name'] as String? ?? (json['branchName'] as String?),
+      shiftId: json['shift_id'] as int? ?? (json['shiftId'] as int?),
+      shiftName: json['shift_name'] as String? ?? (json['shiftName'] as String?),
       categoryKey: json['category_key'] as String? ?? (json['categoryKey'] as String? ?? 'pet_bottles'),
       annexCode: json['annex_code'] as String? ?? (json['annexCode'] as String? ?? 'SELSAL-IMSF-19-03A'),
       annexTitle: json['annex_title'] as String? ?? (json['annexTitle'] as String? ?? ''),

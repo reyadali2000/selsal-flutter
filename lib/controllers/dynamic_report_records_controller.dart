@@ -4,6 +4,8 @@ import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 import '../constants/approval_status.dart';
 import '../services/api/dynamic_reports_api_service.dart';
+import '../services/database_helper.dart';
+import 'dynamic_reports_list_controller.dart';
 import '../models/dynamic_report_models.dart';
 import '../services/user_session_service.dart';
 import '../services/api/api.dart';
@@ -128,46 +130,68 @@ class DynamicReportRecordsController extends GetxController {
   Future<void> loadRecords({bool silent = false}) async {
     if (!silent) isLoading.value = true;
     try {
-      final fetchedReport = await DynamicReportsApiService.to.getTemplateDetails(reportId!);
-      if (fetchedReport != null) {
-        if (!UserSessionService.to.canViewDynamicReport(fetchedReport.id, fetchedReport.categoryId)) {
+      final branchId = Get.isRegistered<UserSessionService>()
+          ? UserSessionService.to.effectiveBranchFilter
+          : null;
+
+      // 1) جلب السجلات المحلية أولاً (للعرض الفوري وللاحتفاظ بالسجلات الأوفلاين id < 0)
+      final localRecords = await DatabaseHelper.instance.getLocalDynamicReportRecords(
+        reportId: reportId!,
+        branchId: branchId,
+      );
+      final unsyncedLocal = localRecords.where((r) => (r.id ?? 0) < 0).toList();
+      if (localRecords.isNotEmpty && records.isEmpty) {
+        records.assignAll(localRecords);
+      }
+
+      // 2) جلب تفاصيل القالب (مع بديل محلي عند انقطاع الشبكة)
+      DynamicReport? fetchedReport;
+      try {
+        fetchedReport = await DynamicReportsApiService.to.getTemplateDetails(reportId!);
+      } catch (_) {}
+
+      if (fetchedReport == null && report == null && Get.isRegistered<DynamicReportsListController>()) {
+        fetchedReport = Get.find<DynamicReportsListController>()
+            .reports
+            .firstWhereOrNull((r) => r.id == reportId);
+      }
+
+      final activeReport = fetchedReport ?? report;
+      if (activeReport != null) {
+        if (!UserSessionService.to.canViewDynamicReport(activeReport.id, activeReport.categoryId)) {
           Get.snackbar('غير مصرح', 'لا تملك صلاحية استعراض هذا التقرير');
           Get.back();
           return;
         }
-        report = fetchedReport;
-        reportName.value = fetchedReport.name;
-        
-        final branchId = Get.isRegistered<UserSessionService>()
-            ? UserSessionService.to.effectiveBranchFilter
-            : null;
+        report = activeReport;
+        reportName.value = activeReport.name;
+      }
 
-        if (Get.isRegistered<DynamicReportsApiService>()) {
-          try {
-            final apiRecords = await DynamicReportsApiService.to.getRecords(
-              reportId: reportId!,
-              branchId: branchId,
-            );
-            if (apiRecords.isNotEmpty) {
-              if (silent) {
-                final bool hasChanged = apiRecords.length != records.length ||
-                    _hasRecordsChanged(records, apiRecords);
-                if (hasChanged) {
-                  records.assignAll(apiRecords);
-                }
-              } else {
-                records.assignAll(apiRecords);
-              }
-              isLoading.value = false;
-              return;
+      if (Get.isRegistered<DynamicReportsApiService>()) {
+        try {
+          final apiRecords = await DynamicReportsApiService.to.getRecords(
+            reportId: reportId!,
+            branchId: branchId,
+          );
+          final merged = [...unsyncedLocal, ...apiRecords];
+          if (silent) {
+            final bool hasChanged = merged.length != records.length ||
+                _hasRecordsChanged(records, merged);
+            if (hasChanged) {
+              records.assignAll(merged);
             }
-          } catch (e) {
-            debugPrint('API load dynamic records error: $e');
+          } else {
+            records.assignAll(merged);
           }
+          isLoading.value = false;
+          return;
+        } catch (e) {
+          debugPrint('API load dynamic records error: $e');
         }
+      }
 
-        final fetchedRecords = await DynamicReportsApiService.to.getRecords(reportId: reportId!, branchId: branchId);
-        records.assignAll(fetchedRecords);
+      if (records.isEmpty) {
+        records.assignAll(localRecords);
       }
     } catch (e) {
       if (!silent) {

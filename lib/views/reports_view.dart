@@ -6,7 +6,9 @@ import '../controllers/reports_controller.dart';
 import '../models/role_model.dart';
 import '../routes/app_routes.dart';
 import '../services/user_session_service.dart';
+import '../services/report_frequency_service.dart';
 import '../widgets/ds/ds.dart';
+import '../widgets/report_frequency_filter_bar.dart';
 import 'final_product_reports_page.dart';
 import 'hygiene_reports_list_view.dart';
 import 'raw_material_reports_page.dart';
@@ -49,6 +51,7 @@ extension ReportDepartmentDetails on ReportDepartment {
 }
 
 class ReportCategory {
+  final String frequencyKey;
   final String title;
   final IconData icon;
   final Color color;
@@ -58,6 +61,7 @@ class ReportCategory {
   final bool isComingSoon;
 
   ReportCategory({
+    required this.frequencyKey,
     required this.title,
     required this.icon,
     required this.color,
@@ -78,6 +82,7 @@ class ReportsView extends StatefulWidget {
 class _ReportsViewState extends State<ReportsView> {
   final ReportsController controller = Get.find<ReportsController>();
   ReportDepartment _selectedDepartment = ReportDepartment.quality;
+  ReportFrequency _selectedFrequency = ReportFrequency.all;
 
   void _showComingSoonSnackbar() {
     AppToast.info('سيتم توفير هذا التقرير قريباً', title: 'قريباً');
@@ -146,12 +151,14 @@ class _ReportsViewState extends State<ReportsView> {
 
     return Obx(() {
       UserSessionService.to.currentUser.value;
+      ReportFrequencyService.to.frequencies.length;
       final session = UserSessionService.to;
       final allCategories = <ReportCategory>[];
 
       if (session.canViewFinalProduct) {
         allCategories.add(
           ReportCategory(
+            frequencyKey: ReportFrequencyKeys.finalProduct,
             title: 'تقرير فحص المنتج النهائي',
             icon: Icons.verified_outlined,
             color: Colors.orange,
@@ -164,6 +171,7 @@ class _ReportsViewState extends State<ReportsView> {
       if (session.canViewRawWater) {
         allCategories.add(
           ReportCategory(
+            frequencyKey: ReportFrequencyKeys.rawWater,
             title: 'تقرير فحص المياه الخام',
             icon: Icons.water_drop_outlined,
             color: Colors.lightBlue,
@@ -176,6 +184,7 @@ class _ReportsViewState extends State<ReportsView> {
       if (session.canViewRawMaterial) {
         allCategories.add(
           ReportCategory(
+            frequencyKey: ReportFrequencyKeys.rawMaterial,
             title: 'تقرير فحص مواد خام',
             icon: Icons.inventory_2_outlined,
             color: const Color(0xFF00695C),
@@ -188,6 +197,7 @@ class _ReportsViewState extends State<ReportsView> {
       if (session.canViewHygiene) {
         allCategories.add(
           ReportCategory(
+            frequencyKey: ReportFrequencyKeys.hygiene,
             title: 'تقارير النظافة الشخصية',
             icon: Icons.clean_hands_outlined,
             color: Colors.teal,
@@ -204,6 +214,7 @@ class _ReportsViewState extends State<ReportsView> {
         if (!session.canViewDynamicReport(report.id!, report.categoryId)) continue;
         allCategories.add(
           ReportCategory(
+            frequencyKey: ReportFrequencyKeys.dynamicReport(report.id!),
             title: report.name,
             icon: report.iconData,
             color: DynamicReportColorHelper.getColor(report),
@@ -230,9 +241,18 @@ class _ReportsViewState extends State<ReportsView> {
         }
       }
 
-      final visibleCategories = query.isEmpty
+      final departmentCategories = query.isEmpty
           ? categories.where((c) => c.department == _selectedDepartment).toList()
           : categories;
+
+      final visibleCategories = departmentCategories
+          .where(
+            (c) => ReportFrequencyService.to.matchesFilter(
+              c.frequencyKey,
+              _selectedFrequency,
+            ),
+          )
+          .toList();
 
       if (categories.isEmpty) {
         return Padding(
@@ -256,6 +276,21 @@ class _ReportsViewState extends State<ReportsView> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _buildDepartmentSelector(categories),
+          ReportFrequencyFilterBar(
+            selectedFrequency: _selectedFrequency,
+            onChanged: (freq) => setState(() => _selectedFrequency = freq),
+            allItemKeys: departmentCategories.map((c) => c.frequencyKey).toList(),
+            manageableItems: departmentCategories
+                .map(
+                  (c) => ReportFrequencyTargetItem(
+                    key: c.frequencyKey,
+                    title: c.title,
+                    icon: c.icon,
+                    color: c.color,
+                  ),
+                )
+                .toList(),
+          ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
             child: Row(
@@ -476,6 +511,15 @@ class _ReportsViewState extends State<ReportsView> {
                         color: Colors.grey.shade600,
                       ),
                     ),
+                  ),
+                )
+              else
+                Positioned(
+                  left: 10,
+                  top: 10,
+                  child: ReportFrequencyBadge(
+                    reportKey: cat.frequencyKey,
+                    reportTitle: cat.title,
                   ),
                 ),
               Padding(

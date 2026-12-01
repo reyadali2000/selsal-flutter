@@ -13,6 +13,7 @@ import 'services/user_session_service.dart';
 import 'services/notification_service.dart';
 import 'services/pending_approvals_service.dart';
 import 'services/theme_service.dart';
+import 'services/report_frequency_service.dart';
 import 'services/pdf/arabic_pdf_service.dart';
 
 import 'services/api/api.dart';
@@ -53,6 +54,8 @@ void main() async {
   Get.put(PendingApprovalsService(), permanent: true);
   Get.put(ThemeService(), permanent: true);
   await ThemeService.to.ensureLoaded();
+  Get.put(ReportFrequencyService(), permanent: true);
+  await ReportFrequencyService.to.ensureLoaded();
   runApp(const MyApp());
 }
 

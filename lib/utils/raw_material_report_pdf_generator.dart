@@ -820,7 +820,7 @@ class RawMaterialReportPdfGenerator {
         sigCol(
           'مفتش الجودة',
           inspector,
-          report.dateStr,
+          DynamicReportPdfGenerator.formatArabicDate(report.createdAt),
           signatureBytes: inspectorSignatureBytes,
           isApproved: true,
           statusText: 'مكتمل ومُرسل',

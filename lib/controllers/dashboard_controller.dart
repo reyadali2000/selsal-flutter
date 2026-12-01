@@ -178,7 +178,11 @@ class DashboardController extends GetxController {
 
       // 4. 7-Day Performance & Trends
       if (canViewQuality || canShifts || canExport) {
-        final weekly = await db.getWeeklyDailyStats(branchId: branchId);
+        final weekly = await db.getWeeklyDailyStats(
+          branchId: branchId,
+          includeWater: canViewQuality || canExport,
+          includeDynamic: canDynamic || canViewAnyReports || canExport,
+        );
         weeklyDays.assignAll((weekly['days'] as List).map((e) => Map<String, dynamic>.from(e)).toList());
         weeklyMaxCount.value = weekly['maxCount'] as int;
         weeklyTrendPercentage.value = (weekly['trendPercentage'] as num).toDouble();
@@ -187,7 +191,11 @@ class DashboardController extends GetxController {
 
       // 5. Shift Distribution
       if (canShifts || canExport) {
-        final shifts = await db.getShiftDistribution(branchId: branchId);
+        final shifts = await db.getShiftDistribution(
+          branchId: branchId,
+          includeWater: canViewQuality || canExport,
+          includeDynamic: canDynamic || canViewAnyReports || canExport,
+        );
         shift1Count.value = shifts['shift1'] ?? 0;
         shift2Count.value = shifts['shift2'] ?? 0;
         shift3Count.value = shifts['shift3'] ?? 0;
@@ -248,6 +256,13 @@ class DashboardController extends GetxController {
           } else if (itemType == 'raw_material') {
             return session.canViewRawMaterial || session.isFactoryManager;
           } else {
+            final cat = item['category']?.toString();
+            if (cat == 'Final Product') {
+              return session.canViewFinalProduct || session.isFactoryManager;
+            }
+            if (cat == 'Raw Water') {
+              return session.canViewRawWater || session.isFactoryManager;
+            }
             return session.canViewRawWater || session.canViewFinalProduct || session.isFactoryManager;
           }
         }).toList();
@@ -293,23 +308,11 @@ class DashboardController extends GetxController {
         final canHygiene = (session?.isAdmin ?? false) || (session?.isGeneralManager ?? false) || (session?.canViewHealthReports ?? false) || (session?.canCreateHygieneReports ?? false) || (session?.canApproveQSupervisor ?? false) || (session?.canApproveQM ?? false) || (session?.canApproveGM ?? false);
         final canRawMaterial = (session?.isAdmin ?? false) || (session?.isGeneralManager ?? false) || (session?.canViewReports ?? false) || (session?.canCreateRawMaterialReports ?? false) || (session?.canApproveQM ?? false) || (session?.canApproveGM ?? false);
 
-        int totalStatic = 0;
-        int totalDynamic = 0;
         final combined = <Map<String, dynamic>>[];
         final seenKeys = <String>{};
 
         for (final st in roleApprovalStatuses) {
           final microSt = (st == 'Pending_QM' || st == 'Pending_GM') ? microApprovalStatus : null;
-          final sCount = await db.getQualityLogsPendingCount(
-            st,
-            branchId: branchId,
-            microStatus: microSt,
-            includeWater: canWater,
-            includeHygiene: canHygiene,
-            includeRawMaterial: canRawMaterial,
-          );
-          totalStatic += sCount;
-
           final dynRecords = await DynamicReportsApiService.to.getPendingRecordsForRole(st, branchId: branchId);
 
           for (var r in dynRecords) {
@@ -319,7 +322,6 @@ class DashboardController extends GetxController {
             if (session != null && !session.canViewBranchData(recBranch)) continue;
             if (session != null && !session.canViewDynamicReport(rptId, catId)) continue;
 
-            totalDynamic++;
             final key = 'dynamic_${r['record_id']}';
             if (!seenKeys.contains(key)) {
               seenKeys.add(key);
@@ -346,8 +348,7 @@ class DashboardController extends GetxController {
             includeRawMaterial: canRawMaterial,
           );
           for (var l in staticList) {
-            final recBranch = l['branch_id'] as int?;
-            if (session != null && !session.canViewBranchData(recBranch)) continue;
+            if (!_canViewStaticPendingOrCorrective(session, l)) continue;
             final key = '${l['type']}_${l['id']}';
             if (!seenKeys.contains(key)) {
               seenKeys.add(key);
@@ -356,7 +357,7 @@ class DashboardController extends GetxController {
           }
         }
 
-        pendingApprovalsCount.value = totalStatic + totalDynamic;
+        pendingApprovalsCount.value = combined.length;
         pendingItems.assignAll(combined);
       } else {
         pendingApprovalsCount.value = 0;
@@ -381,8 +382,7 @@ class DashboardController extends GetxController {
 
         // السجلات الثابتة
         for (var item in legacyCorrective) {
-          final recBranch = item['branch_id'] as int?;
-          if (session != null && !session.canViewBranchData(recBranch)) continue;
+          if (!_canViewStaticPendingOrCorrective(session, item)) continue;
           final status = item['approval_status']?.toString();
           if (status == 'Rejected_By_GM' || status == 'Closed' || status == 'Approved') continue;
           combinedCorrective.add({
@@ -450,6 +450,39 @@ class DashboardController extends GetxController {
     } finally {
       if (!silent) isLoading.value = false;
     }
+  }
+
+  bool _canViewStaticPendingOrCorrective(
+    UserSessionService? session,
+    Map<String, dynamic> item,
+  ) {
+    if (session == null) return true;
+    final recBranch = item['branch_id'] as int?;
+    if (!session.canViewBranchData(recBranch)) return false;
+    if (session.isAdmin ||
+        session.isGeneralManager ||
+        session.isFactoryManager ||
+        session.isQualityManager ||
+        session.canApproveQSupervisor ||
+        session.canApproveQM ||
+        session.canApproveGM) {
+      return true;
+    }
+    final type = item['type']?.toString();
+    final cat = item['category']?.toString();
+    if (type == 'hygiene') {
+      return session.canViewHygiene || session.canFillHygiene;
+    }
+    if (type == 'raw_material' || cat == 'Raw Material') {
+      return session.canViewRawMaterial || session.canFillRawMaterial;
+    }
+    if (cat == 'Final Product') {
+      return session.canViewFinalProduct || session.canFillFinalProduct;
+    }
+    if (cat == 'Raw Water') {
+      return session.canViewRawWater || session.canFillRawWater;
+    }
+    return session.canViewRawWater || session.canViewFinalProduct;
   }
 
   Future<void> openPendingItem(Map<String, dynamic> item) async {
@@ -539,18 +572,21 @@ class DashboardController extends GetxController {
       await Get.to(() => RawMaterialReportDisplayView(reportId: id));
       loadStats();
     } else {
-      // Water quality log
+      // Water quality log (فحص صلاحية المنتج النهائي منفصلاً عن المياه الخام)
+      final itemCategory = item['category']?.toString();
       final canWater = session == null ||
           session.isAdmin ||
           session.isGeneralManager ||
           session.isFactoryManager ||
           session.isQualityManager ||
-          session.canViewReports ||
-          session.canCreateWaterReports ||
-          session.canViewRawWater ||
-          session.canViewFinalProduct ||
+          session.canApproveQSupervisor ||
           session.canApproveQM ||
-          session.canApproveGM;
+          session.canApproveGM ||
+          (itemCategory == 'Final Product'
+              ? (session.canViewFinalProduct || session.canFillFinalProduct)
+              : (itemCategory == 'Raw Water'
+                  ? (session.canViewRawWater || session.canFillRawWater)
+                  : (session.canViewRawWater || session.canViewFinalProduct)));
 
       if (!canWater) {
         Get.snackbar(

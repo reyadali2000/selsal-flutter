@@ -14,6 +14,7 @@ class HygieneReportPdfGenerator {
     required Map<String, bool> complianceMatrix,
     required Map<int, String> correctiveActions,
     required String reportDate,
+    String reportTime = '',
     required String supervisorName,
     String branchName = 'مصنع أرتل',
     String shiftName = 'الأولى',
@@ -117,6 +118,7 @@ class HygieneReportPdfGenerator {
           _buildSignaturesTable(
             supervisorName: supervisorName,
             reportDate: reportDate,
+            reportTime: reportTime,
             approvalStatus: approvalStatus,
             qsApprovedBy: qsApprovedBy,
             qsApprovedAt: qsApprovedAt,
@@ -144,6 +146,7 @@ class HygieneReportPdfGenerator {
     required Map<String, bool> complianceMatrix,
     required Map<int, String> correctiveActions,
     required String reportDate,
+    String reportTime = '',
     required String supervisorName,
     String branchName = 'مصنع أرتل',
     String shiftName = 'الأولى',
@@ -168,6 +171,7 @@ class HygieneReportPdfGenerator {
       complianceMatrix: complianceMatrix,
       correctiveActions: correctiveActions,
       reportDate: reportDate,
+      reportTime: reportTime,
       supervisorName: supervisorName,
       branchName: branchName,
       shiftName: shiftName,
@@ -476,6 +480,7 @@ class HygieneReportPdfGenerator {
   static pw.Widget _buildSignaturesTable({
     required String supervisorName,
     required String reportDate,
+    String reportTime = '',
     required String approvalStatus,
     String? qsApprovedBy,
     DateTime? qsApprovedAt,
@@ -598,7 +603,9 @@ class HygieneReportPdfGenerator {
               _buildSigBox(
                 name: supervisorName,
                 statusText: 'مكتمل ومُرسل',
-                dateText: reportDate,
+                dateText: reportTime.trim().isNotEmpty
+                    ? '$reportDate - $reportTime'
+                    : reportDate,
                 isApproved: true,
                 isRejected: false,
                 hasSigned: true,

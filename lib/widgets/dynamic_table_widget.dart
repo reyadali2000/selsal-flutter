@@ -763,6 +763,10 @@ class _DynamicTableWidgetState extends State<DynamicTableWidget> {
       case 'signature':
         final sigValue = currentValue?.toString() ?? '';
         final bool isSigned = sigValue.isNotEmpty && (sigValue.contains('معتمد') || sigValue.contains('✓'));
+        String signedTime = '';
+        if (isSigned && sigValue.contains('|')) {
+          signedTime = sigValue.split('|').last.trim();
+        }
 
         return Container(
           width: 120,
@@ -790,7 +794,12 @@ class _DynamicTableWidgetState extends State<DynamicTableWidget> {
                   rowData[col.key] = null;
                   rowData[inspectorKey] = null;
                 } else {
-                  rowData[col.key] = 'معتمد ($currentUserName)';
+                  final now = DateTime.now();
+                  final hour = now.hour == 0 ? 12 : (now.hour > 12 ? now.hour - 12 : now.hour);
+                  final minute = now.minute.toString().padLeft(2, '0');
+                  final period = now.hour >= 12 ? 'م' : 'ص';
+                  final timeStr = '$hour:$minute $period';
+                  rowData[col.key] = 'معتمد ($currentUserName) | $timeStr';
                   rowData[inspectorKey] = currentUserName;
                 }
               });
@@ -811,28 +820,47 @@ class _DynamicTableWidgetState extends State<DynamicTableWidget> {
                   width: 1,
                 ),
               ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+              child: Column(
                 mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(
-                    isSigned ? Icons.verified : Icons.draw,
-                    size: 14,
-                    color: isSigned ? Colors.green.shade700 : (isDark ? AppColors.darkMuted : Colors.grey.shade700),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        isSigned ? Icons.verified : Icons.draw,
+                        size: 14,
+                        color: isSigned ? Colors.green.shade700 : (isDark ? AppColors.darkMuted : Colors.grey.shade700),
+                      ),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          isSigned ? 'تم التوقيع ✓' : 'توقيع ✍️',
+                          style: TextStyle(
+                            fontFamily: AppTheme.fontFamily,
+                            fontSize: 11,
+                            fontWeight: isSigned ? FontWeight.bold : FontWeight.normal,
+                            color: isSigned ? Colors.green.shade800 : (isDark ? AppColors.darkInk : Colors.black87),
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 4),
-                  Flexible(
-                    child: Text(
-                      isSigned ? 'تم التوقيع ✓' : 'توقيع ✍️',
+                  if (isSigned && signedTime.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      signedTime,
                       style: TextStyle(
                         fontFamily: AppTheme.fontFamily,
-                        fontSize: 11,
-                        fontWeight: isSigned ? FontWeight.bold : FontWeight.normal,
-                        color: isSigned ? Colors.green.shade800 : (isDark ? AppColors.darkInk : Colors.black87),
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w600,
+                        color: isDark ? Colors.green.shade200 : Colors.green.shade700,
                       ),
                       overflow: TextOverflow.ellipsis,
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),

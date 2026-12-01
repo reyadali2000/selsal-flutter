@@ -1100,14 +1100,14 @@ class FinalProductReportDisplayView extends StatelessWidget {
     if (paramName.contains('المغنسيوم')) return '< 150 mg/l';
     if (paramName.contains('البوتاسيوم')) return '1 - 10 mg/l';
     if (paramName.contains('الصوديوم')) return '< 200 mg/l';
-    if (paramName.contains('الفلورايد')) return '0.7 - 1.5 mg/l';
+    if (paramName.contains('الفلورايد')) return '0.0 - 1.5 mg/l';
     if (paramName.contains('الكلورايد')) return '< 250 mg/l';
     if (paramName.contains('الحديد')) return '< 0.3 mg/l';
     if (paramName.contains('النترات')) return '< 50 mg/l';
     if (paramName.contains('الكبريتات')) return '< 250 mg/l';
     if (paramName.contains('البيكربونات')) return '< 250 mg/l';
     if (paramName.contains('الأوزون')) return '0 - 0.45 mg/l';
-    if (paramName.contains('الكلور')) return '0.2 - 0.5 ppm';
+    if (paramName.contains('الكلور')) return '0.0 - 0.5 ppm';
 
     if (paramName.contains('البكتيريا') || paramName.contains('TPC')) return 'خالية تماماً';
     if (paramName.contains('القولونيات')) return 'خالية تماماً';
@@ -1289,7 +1289,7 @@ class FinalProductReportDisplayView extends StatelessWidget {
                 child: _buildSignatureBoxUI(
                   roleTitle: 'منفذ الفحص / إعداد',
                   signerName: curLog.sampleTaker ?? 'صلاح الجابري',
-                  dateStr: DateFormat('yyyy/MM/dd').format(curLog.createdAt),
+                  dateStr: DynamicReportPdfGenerator.formatArabicDate(curLog.createdAt),
                   isApproved: true,
                   signatureBytes: controller.inspectorSignatureBytes.value,
                 ),
@@ -1539,7 +1539,7 @@ class FinalProductReportDisplayView extends StatelessWidget {
       final qmDate = effectiveQmDate != null
           ? DynamicReportPdfGenerator.formatArabicDate(effectiveQmDate)
           : (isQmDone || isQmRejected ? 'معتمد' : '  /  / 2026م');
-      final entryDate = DateFormat('yyyy/MM/dd').format(curLog.createdAt);
+      final entryDate = DynamicReportPdfGenerator.formatArabicDate(curLog.createdAt);
 
       final qmSig = isClosed
           ? '[معتمد بعد إجراء تصحيحي]'

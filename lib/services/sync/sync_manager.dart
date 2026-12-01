@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
@@ -26,6 +27,7 @@ import 'sync_queue.dart';
 /// التزايدية (delta sync) عند توفّرها لاحقاً في الـ API.
 class SyncManager extends GetxService {
   bool _isFlushingOutbox = false;
+  Completer<void>? _flushLock;
   Timer? _connectivityDebounceTimer;
   static SyncManager get to => Get.find<SyncManager>();
 
@@ -159,10 +161,42 @@ class SyncManager extends GetxService {
 
   // ===== طرد طابور الكتابة (outbox flush) =====
 
+  /// فحص سريع خلال ثانيتين للتأكد من إمكانية الوصول الفعلي لخادم الـ API قبل طرد الطابور
+  Future<bool> _isServerReachable() async {
+    try {
+      final uri = Uri.parse(ApiClient.to.baseUrl);
+      final host = uri.host;
+      if (host.isEmpty) return false;
+      final port = uri.hasPort ? uri.port : (uri.scheme == 'https' ? 443 : 80);
+      final socket = await Socket.connect(
+        host,
+        port,
+        timeout: const Duration(seconds: 2),
+      );
+      socket.destroy();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> flushOutbox() async {
+    if (_flushLock != null) {
+      await _flushLock!.future;
+      return;
+    }
     if (_isFlushingOutbox) return;
+    _flushLock = Completer<void>();
     _isFlushingOutbox = true;
     try {
+      final currentPending = await SyncQueue.instance.pendingCount();
+      pendingCount.value = currentPending;
+      if (currentPending == 0) return;
+
+      // لا نحاول طرد الطابور إلا إذا كان السيرفر قابلاً للوصول فعلياً
+      final reachable = await _isServerReachable();
+      if (!reachable) return;
+
       final pending = await SyncQueue.instance.claimPending(limit: 20);
       if (pending.isEmpty) {
         pendingCount.value = await SyncQueue.instance.pendingCount();
@@ -187,7 +221,10 @@ class SyncManager extends GetxService {
         final response = await ApiClient.to.replay(method, endpoint, body: body);
         if (response.isSuccess) {
           anySucceeded = true;
-          await SyncQueue.instance.markDone(id);
+          final clientUuid = (body is Map && body['client_uuid'] != null)
+              ? body['client_uuid'].toString()
+              : null;
+          await SyncQueue.instance.markDone(id, clientUuid: clientUuid);
 
           // إذا كان الطلب لسجل أو تقرير محلي مؤقت (معرفه سالب)،
           // نقوم بتحديث السجل وقيمه محلياً بالمعرف الجديد المسلم من السيرفر وتحديث الطابور
@@ -257,7 +294,7 @@ class SyncManager extends GetxService {
                   oldLocalId: entityId,
                   newServerId: newServerId,
                 );
-              } else if (entityType == 'raw_materials_report') {
+              } else if (entityType == 'raw_materials_report' || entityType == 'raw_material_report') {
                 await DatabaseHelper.instance.updateRawMaterialReportId(
                   oldLocalId: entityId,
                   newServerId: newServerId,
@@ -275,6 +312,7 @@ class SyncManager extends GetxService {
             id,
             response.message,
             isNetworkError: response.isNetworkError,
+            isTimeout: response.isTimeout,
           );
         }
       }
@@ -291,6 +329,8 @@ class SyncManager extends GetxService {
       pendingCount.value = await SyncQueue.instance.pendingCount();
       isSyncing.value = false;
       _isFlushingOutbox = false;
+      _flushLock?.complete();
+      _flushLock = null;
     }
   }
 

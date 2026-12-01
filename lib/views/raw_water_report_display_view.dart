@@ -1244,7 +1244,7 @@ class RawWaterReportDisplayView extends StatelessWidget {
                 child: _buildSignatureBoxUI(
                   roleTitle: 'منفذ الفحص / إعداد',
                   signerName: log.sampleTaker ?? 'أخصائي الجودة',
-                  dateStr: DateFormat('yyyy/MM/dd').format(log.createdAt),
+                  dateStr: DynamicReportPdfGenerator.formatArabicDate(log.createdAt),
                   isApproved: true,
                   signatureBytes: controller.inspectorSignatureBytes.value,
                 ),
@@ -1450,7 +1450,7 @@ class RawWaterReportDisplayView extends StatelessWidget {
 
   Widget _buildSignaturesTable(WaterQualityLog log) {
     final inspectorName = log.sampleTaker ?? 'أخصائي الجودة';
-    final inspectorDate = DateFormat('yyyy/MM/dd').format(log.createdAt);
+    final inspectorDate = DynamicReportPdfGenerator.formatArabicDate(log.createdAt);
     final isClosed = log.approvalStatus == 'Closed';
     final hasQs = (controller.qsApprovedBy.value ?? '').isNotEmpty;
     final isQsRejected = !ApprovalStatus.isMicroRejected(log.approvalStatus) &&

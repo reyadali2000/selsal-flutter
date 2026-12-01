@@ -19,6 +19,9 @@ import 'daily_workers_commitment_view.dart';
 import '../models/factory_compliance_models.dart';
 import '../services/factory_reports_compliance_service.dart';
 import 'factory_reports_compliance_view.dart';
+import '../models/shift_reports_analysis_models.dart';
+import '../services/shift_reports_analysis_service.dart';
+import 'shift_reports_analysis_view.dart';
 
 class DashboardView extends StatelessWidget {
   DashboardView({super.key});
@@ -36,10 +39,16 @@ class DashboardView extends StatelessWidget {
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 1100),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: _buildDashboardChildren(context),
-            ),
+            child: Obx(() {
+              if (Get.isRegistered<UserSessionService>()) {
+                UserSessionService.to.currentUser.value;
+                UserSessionService.to.currentRole.value;
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: _buildDashboardChildren(context),
+              );
+            }),
           ),
         ),
       ),
@@ -71,6 +80,7 @@ class DashboardView extends StatelessWidget {
         (session?.canCreateRawMaterialReports ?? false);
     final canWorkersCommitment = session?.canViewDailyWorkersCommitment ?? false;
     final canFactoryCompliance = session?.canViewFactoryComplianceReport ?? false;
+    final canShiftReportsAnalysis = session?.canViewShiftReportsAnalysis ?? false;
 
     final children = <Widget>[];
 
@@ -160,6 +170,12 @@ class DashboardView extends StatelessWidget {
     if (canFactoryCompliance) {
       children.add(const SizedBox(height: 20));
       children.add(_buildFactoryComplianceManagementCard(context));
+    }
+
+    // 12.7 Shift Reports Analysis (Daily / Weekly / Monthly) — بصلاحية مستقلة
+    if (canShiftReportsAnalysis) {
+      children.add(const SizedBox(height: 20));
+      children.add(_buildShiftReportsAnalysisCard(context));
     }
 
     // 13. Dynamic Reports Summary — لصلاحيات النماذج الديناميكية
@@ -3086,6 +3102,255 @@ class DashboardView extends StatelessWidget {
         trailing: const Icon(Icons.arrow_forward_ios, size: 14, color: Colors.grey),
       ),
     );
+  }
+
+  /// بطاقة تحليل التزام الورديات بالتقارير (يومي / أسبوعي / شهري) — محكومة بصلاحية مستقلة
+  Widget _buildShiftReportsAnalysisCard(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Obx(() {
+      final selectedBranchId = controller.selectedBranchId.value;
+      final tf = controller.selectedTimeframe.value;
+      final period = switch (tf) {
+        'week' => ShiftAnalysisPeriod.weekly,
+        'month' => ShiftAnalysisPeriod.monthly,
+        _ => ShiftAnalysisPeriod.daily,
+      };
+      final branchIdToQuery = selectedBranchId;
+
+      return AppPanel(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF00695C), Color(0xFF00897B)],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Icon(
+                    Icons.bar_chart_rounded,
+                    color: Colors.white,
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'تحليل التزام الورديات بالتقارير',
+                        style: TextStyle(
+                          fontFamily: 'Tajawal',
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      Text(
+                        'مقارنة التقارير المرفوعة حسب الوردية (${period.label})',
+                        style: TextStyle(
+                          fontFamily: 'Tajawal',
+                          fontSize: 12,
+                          color: isDark ? Colors.white60 : Colors.grey.shade600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                FilledButton.icon(
+                  onPressed: () => Get.to(
+                    () => ShiftReportsAnalysisView(
+                      initialBranchId: branchIdToQuery > 0 ? branchIdToQuery : 1,
+                      initialPeriod: period,
+                    ),
+                  ),
+                  icon: const Icon(Icons.open_in_new_rounded, size: 14),
+                  label: const Text(
+                    'التحليل التفصيلي',
+                    style: TextStyle(
+                      fontFamily: 'Tajawal',
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF00695C),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    visualDensity: VisualDensity.compact,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: ShiftAnalysisPeriod.values.map((p) {
+                return ActionChip(
+                  avatar: Icon(
+                    p == ShiftAnalysisPeriod.daily
+                        ? Icons.today_rounded
+                        : (p == ShiftAnalysisPeriod.weekly
+                            ? Icons.date_range_rounded
+                            : Icons.calendar_month_rounded),
+                    size: 15,
+                    color: const Color(0xFF00695C),
+                  ),
+                  label: Text(
+                    'عرض ${p.label}',
+                    style: const TextStyle(
+                      fontFamily: 'Tajawal',
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  onPressed: () => Get.to(
+                    () => ShiftReportsAnalysisView(
+                      initialBranchId: branchIdToQuery > 0 ? branchIdToQuery : 1,
+                      initialPeriod: p,
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 12),
+            FutureBuilder<ShiftReportsAnalysisResult>(
+              future: ShiftReportsAnalysisService.instance.analyze(
+                branchId: branchIdToQuery,
+                period: period,
+                anchorDate: DateTime.now(),
+              ),
+              builder: (context, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 18),
+                    child: Center(child: CircularProgressIndicator()),
+                  );
+                }
+                final res = snapshot.data;
+                if (res == null || res.shifts.isEmpty) {
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    child: Text(
+                      'لا توجد تقارير مسجلة للورديات في هذه الفترة.',
+                      style: TextStyle(
+                        fontFamily: 'Tajawal',
+                        color: Colors.grey.shade600,
+                      ),
+                    ),
+                  );
+                }
+                return Column(
+                  children: res.shifts.map((shift) {
+                    final accent = shift.isTopCompliant
+                        ? Colors.green.shade700
+                        : const Color(0xFF007791);
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.04)
+                              : Colors.grey.shade50,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: shift.isTopCompliant
+                                ? Colors.green.shade300
+                                : (isDark
+                                    ? AppColors.darkBorder
+                                    : Colors.grey.shade200),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              shift.isTopCompliant
+                                  ? Icons.emoji_events_rounded
+                                  : Icons.schedule_rounded,
+                              color: accent,
+                              size: 19,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          shift.shiftName,
+                                          style: const TextStyle(
+                                            fontFamily: 'Tajawal',
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 13,
+                                          ),
+                                        ),
+                                      ),
+                                      if (shift.isTopCompliant) ...[
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          '• الأكثر التزاماً',
+                                          style: TextStyle(
+                                            fontFamily: 'Tajawal',
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.bold,
+                                            color: Colors.green.shade700,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                  if (shift.shiftTimeLabel.isNotEmpty)
+                                    Text(
+                                      shift.shiftTimeLabel,
+                                      style: TextStyle(
+                                        fontFamily: 'Tajawal',
+                                        fontSize: 10.5,
+                                        color: Colors.grey.shade600,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            Text(
+                              '${shift.totalReports} تقرير (${shift.sharePercentage.toStringAsFixed(0)}%)',
+                              style: TextStyle(
+                                fontFamily: 'Tajawal',
+                                fontWeight: FontWeight.bold,
+                                fontSize: 12.5,
+                                color: accent,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                );
+              },
+            ),
+          ],
+        ),
+      );
+    });
   }
 }
 

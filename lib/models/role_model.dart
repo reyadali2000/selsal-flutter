@@ -62,6 +62,7 @@ class SystemPermissions {
   static const String manageRoles = 'manage_roles';
   static const String manageSettings = 'manage_settings';
   static const String manageProducts = 'manage_products';
+  static const String manageReportFrequencies = 'manage_report_frequencies';
 
   /// إدارة سجل العمالة اليومية (إضافة/تعديل/إيقاف العمال وربطهم بالفروع)
   static const String manageDailyWorkers = 'manage_daily_workers';
@@ -73,6 +74,10 @@ class SystemPermissions {
   /// تقرير تحليل ومتابعة التزام المصانع اليومي بالفحوصات والتقارير المنفذة والمتخلفة
   static const String viewFactoryComplianceReport =
       'view_factory_compliance_report';
+
+  /// تحليل التقارير (يومي / أسبوعي / شهري) حسب الوردية والمصنع في لوحة التحكم
+  static const String viewShiftReportsAnalysis =
+      'view_shift_reports_analysis';
 
   static const String exportPdf = 'export_pdf';
 
@@ -418,6 +423,13 @@ class SystemPermissions {
       icon: Icons.settings_applications_rounded,
     ),
     SystemPermissionDef(
+      code: manageReportFrequencies,
+      title: 'تصنيف دورية التقارير (يومي / أسبوعي / شهري)',
+      description: 'تعيين وتعديل تصنيف كل تقرير إلى يومي أو أسبوعي أو شهري',
+      category: categoryAdmin,
+      icon: Icons.schedule_rounded,
+    ),
+    SystemPermissionDef(
       code: manageProducts,
       title: 'إدارة العبوات وربطها بالمصانع',
       description:
@@ -448,6 +460,14 @@ class SystemPermissions {
           'الاطلاع على تقرير التزام المصانع اليومي بالفحوصات والتقارير المنفذة والمتخلفة وعدد التكرار',
       category: categoryOperations,
       icon: Icons.fact_check_rounded,
+    ),
+    SystemPermissionDef(
+      code: viewShiftReportsAnalysis,
+      title: 'تحليل التزام الورديات بالتقارير (يومي / أسبوعي / شهري)',
+      description:
+          'عرض إحصائيات وتفاصيل جميع التقارير المرفوعة حسب كل وردية ومصنع لمعرفة الورديات الملتزمة',
+      category: categoryOperations,
+      icon: Icons.bar_chart_rounded,
     ),
     SystemPermissionDef(
       code: manageSignature,
@@ -553,66 +573,84 @@ class SystemPermissions {
       }
     }
 
-    // ترحيل الإصدار v10 لمصفوفة التقارير التفصيلية
-    if (current.contains(createWaterReports)) {
-      expanded.addAll([
-        deptQuality,
-        fillFinalProduct,
-        viewFinalProduct,
-        printFinalProduct,
-        enabledFinalProduct,
-        fillRawWater,
-        viewRawWater,
-        printRawWater,
-        enabledRawWater,
-      ]);
-    }
-    if (current.contains(createRawMaterialReports)) {
-      expanded.addAll([
-        deptQuality,
-        fillRawMaterial,
-        viewRawMaterial,
-        printRawMaterial,
-        enabledRawMaterial,
-      ]);
-    }
-    if (current.contains(createHygieneReports) ||
-        current.contains(fillHealthReports)) {
-      expanded.addAll([
-        deptFoodSafety,
-        fillHygiene,
-        viewHygiene,
-        printHygiene,
-        enabledHygiene,
-      ]);
-    }
-    if (current.contains(viewReports)) {
-      expanded.addAll([
-        deptQuality,
-        viewFinalProduct,
-        viewRawWater,
-        viewRawMaterial,
-        enabledFinalProduct,
-        enabledRawWater,
-        enabledRawMaterial,
-      ]);
-    }
-    if (current.contains(viewHealthReports)) {
-      expanded.addAll([deptFoodSafety, viewHygiene, enabledHygiene]);
-    }
-    if (current.contains(exportPdf)) {
-      if (expanded.contains(enabledFinalProduct)) {
-        expanded.add(printFinalProduct);
+    // ترحيل الإصدار v10 لمصفوفة التقارير التفصيلية (فقط للأدوار القديمة التي لم تستخدم المصفوفة بعد)
+    final bool hasGranularMatrix = current.any((p) =>
+        p == deptQuality ||
+        p == deptFoodSafety ||
+        p.contains('_rpt_') ||
+        p.contains('_dyn_rpt_'));
+
+    if (!hasGranularMatrix) {
+      if (current.contains(createWaterReports)) {
+        expanded.addAll([
+          deptQuality,
+          fillFinalProduct,
+          viewFinalProduct,
+          printFinalProduct,
+          enabledFinalProduct,
+          fillRawWater,
+          viewRawWater,
+          printRawWater,
+          enabledRawWater,
+        ]);
       }
-      if (expanded.contains(enabledRawWater)) {
-        expanded.add(printRawWater);
+      if (current.contains(createRawMaterialReports)) {
+        expanded.addAll([
+          deptQuality,
+          fillRawMaterial,
+          viewRawMaterial,
+          printRawMaterial,
+          enabledRawMaterial,
+        ]);
       }
-      if (expanded.contains(enabledRawMaterial)) {
-        expanded.add(printRawMaterial);
+      if (current.contains(createHygieneReports) ||
+          current.contains(fillHealthReports)) {
+        expanded.addAll([
+          deptFoodSafety,
+          fillHygiene,
+          viewHygiene,
+          printHygiene,
+          enabledHygiene,
+        ]);
       }
-      if (expanded.contains(enabledHygiene)) {
-        expanded.add(printHygiene);
+      if (current.contains(viewReports)) {
+        expanded.addAll([
+          deptQuality,
+          viewFinalProduct,
+          viewRawWater,
+          viewRawMaterial,
+          enabledFinalProduct,
+          enabledRawWater,
+          enabledRawMaterial,
+        ]);
       }
+      if (current.contains(viewHealthReports)) {
+        expanded.addAll([deptFoodSafety, viewHygiene, enabledHygiene]);
+      }
+      if (current.contains(exportPdf)) {
+        if (expanded.contains(enabledFinalProduct)) {
+          expanded.add(printFinalProduct);
+        }
+        if (expanded.contains(enabledRawWater)) {
+          expanded.add(printRawWater);
+        }
+        if (expanded.contains(enabledRawMaterial)) {
+          expanded.add(printRawMaterial);
+        }
+        if (expanded.contains(enabledHygiene)) {
+          expanded.add(printHygiene);
+        }
+      }
+    } else {
+      // إزالة الأكواد القديمة الشاملة حتى لا تعيد تفعيل تقارير أساسية قام المسؤول بإخفائها
+      expanded.removeAll([
+        createWaterReports,
+        createRawMaterialReports,
+        createHygieneReports,
+        fillHealthReports,
+        viewReports,
+        viewHealthReports,
+      ]);
     }
 
     // ترحيل الإصدار v11: إضافة صلاحية متابعة التزام المصانع للأدوار القيادية

@@ -1,4 +1,7 @@
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'package:get/get.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'api_client.dart';
 import '../../models/user_model.dart';
 import '../../models/role_model.dart';
@@ -9,7 +12,91 @@ class AuthApiService extends GetxService {
 
   final ApiClient _client = ApiClient.to;
 
-  /// تسجيل الدخول واستلام الـ JWT Token وبيانات المستخدم
+  static const String _offlineCacheKey = 'offline_auth_cache_v1';
+
+  String _hashCredentials(String username, String password) {
+    final normalized = '${username.trim().toLowerCase()}::$password';
+    return sha256.convert(utf8.encode(normalized)).toString();
+  }
+
+  Future<void> _saveOfflineCredentials({
+    required String username,
+    required String password,
+    required Map<String, dynamic> userMap,
+    required List<String> permissions,
+    String? token,
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_offlineCacheKey);
+      final Map<String, dynamic> cache = raw != null && raw.isNotEmpty
+          ? Map<String, dynamic>.from(jsonDecode(raw) as Map)
+          : {};
+      final key = username.trim().toLowerCase();
+      cache[key] = {
+        'passwordHash': _hashCredentials(username, password),
+        'userMap': userMap,
+        'permissions': permissions,
+        'token': token,
+        'cachedAt': DateTime.now().toIso8601String(),
+      };
+      await prefs.setString(_offlineCacheKey, jsonEncode(cache));
+    } catch (_) {}
+  }
+
+  Future<AuthApiResult?> _tryOfflineLogin(
+    String username,
+    String password,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_offlineCacheKey);
+      if (raw == null || raw.isEmpty) return null;
+
+      final cache = jsonDecode(raw);
+      if (cache is! Map) return null;
+      final entry = cache[username.trim().toLowerCase()];
+      if (entry is! Map) return null;
+
+      final expectedHash = entry['passwordHash']?.toString() ?? '';
+      if (expectedHash != _hashCredentials(username, password)) {
+        return AuthApiResult(
+          isSuccess: false,
+          message: 'كلمة المرور غير صحيحة (وضع عدم الاتصال)',
+        );
+      }
+
+      final token = entry['token']?.toString();
+      if (token != null && token.isNotEmpty) {
+        await _client.setToken(token);
+      }
+
+      final userMapRaw = entry['userMap'];
+      final permsRaw = entry['permissions'] as List?;
+      final permissions = permsRaw?.map((e) => e.toString()).toList() ?? [];
+      UserModel? user;
+      if (userMapRaw is Map) {
+        user = UserModel.fromMap(
+          Map<String, dynamic>.from(userMapRaw),
+          permissions: permissions,
+        );
+      }
+      if (user == null) return null;
+
+      return AuthApiResult(
+        isSuccess: true,
+        isOfflineLogin: true,
+        message: 'تم تسجيل الدخول في وضع عدم الاتصال',
+        token: token,
+        user: user,
+        permissions: permissions,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// تسجيل الدخول واستلام الـ JWT Token وبيانات المستخدم (مع دعم الدخول أوفلاين)
   Future<AuthApiResult> login(String username, String password) async {
     final response = await _client.post('/Auth/login', body: {
       'username': username,
@@ -17,6 +104,12 @@ class AuthApiService extends GetxService {
     });
 
     if (!response.isSuccess) {
+      if (response.isNetworkError) {
+        final offlineResult = await _tryOfflineLogin(username, password);
+        if (offlineResult != null) {
+          return offlineResult;
+        }
+      }
       return AuthApiResult(
         isSuccess: false,
         message: response.message,
@@ -37,6 +130,13 @@ class AuthApiService extends GetxService {
     UserModel? user;
     if (userMap is Map<String, dynamic>) {
       user = UserModel.fromMap(userMap, permissions: permissions);
+      await _saveOfflineCredentials(
+        username: username,
+        password: password,
+        userMap: userMap,
+        permissions: permissions,
+        token: token,
+      );
     }
 
     return AuthApiResult(
@@ -195,6 +295,7 @@ class AuthApiService extends GetxService {
 /// نتيجة عملية المصادقة عبر API
 class AuthApiResult {
   final bool isSuccess;
+  final bool isOfflineLogin;
   final String message;
   final String? token;
   final UserModel? user;
@@ -202,6 +303,7 @@ class AuthApiResult {
 
   AuthApiResult({
     required this.isSuccess,
+    this.isOfflineLogin = false,
     required this.message,
     this.token,
     this.user,

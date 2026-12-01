@@ -101,8 +101,19 @@ class DynamicReportFormController extends GetxController {
     if (targetId == null) return;
     isLoadingDrafts.value = true;
     try {
-      final allRecords = await DynamicReportsApiService.to.getRecords(reportId: targetId);
-      drafts.value = allRecords.where((r) => r.approvalStatus == 'Draft').toList();
+      final localRecords = await DatabaseHelper.instance.getLocalDynamicReportRecords(
+        reportId: targetId,
+      );
+      final localDrafts = localRecords.where((r) => r.approvalStatus == 'Draft').toList();
+      final unsyncedLocalDrafts = localDrafts.where((r) => (r.id ?? 0) < 0).toList();
+
+      try {
+        final allRecords = await DynamicReportsApiService.to.getRecords(reportId: targetId);
+        final apiDrafts = allRecords.where((r) => r.approvalStatus == 'Draft').toList();
+        drafts.value = [...unsyncedLocalDrafts, ...apiDrafts];
+      } catch (_) {
+        drafts.value = localDrafts;
+      }
     } catch (e) {
       debugPrint('Error loading drafts: $e');
     } finally {
@@ -268,7 +279,7 @@ class DynamicReportFormController extends GetxController {
           final key = field.fieldKey.toLowerCase();
           final lbl = field.label.toLowerCase();
           if (field.fieldType == 'date' || key.contains('date') || lbl.contains('تاريخ')) {
-            initialDefault = DateFormat('yyyy/MM/dd').format(DateTime.now());
+            initialDefault = DateFormat('yyyy-MM-dd').format(DateTime.now());
           } else if (key.contains('day') || lbl.contains('اليوم')) {
             const arDays = ['الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', 'الأحد'];
             final currentDay = arDays[DateTime.now().weekday - 1];
@@ -303,7 +314,7 @@ class DynamicReportFormController extends GetxController {
 
         // Initialize TextControllers for text-based fields
         final normalizedType = field.fieldType.toLowerCase().trim();
-        if (['text', 'multiline_text', 'textarea', 'multiline', 'number', 'int', 'integer', 'decimal', 'float', 'double', 'note', 'date'].contains(normalizedType)) {
+        if (['text', 'multiline_text', 'textarea', 'multiline', 'number', 'int', 'integer', 'decimal', 'float', 'double', 'note'].contains(normalizedType)) {
           textControllers[field.id!] = TextEditingController(text: initialDefault ?? '');
         }
       }
@@ -713,10 +724,13 @@ class DynamicReportFormController extends GetxController {
       final String activeShiftName = activeShift?.name ?? 'الوردية الأولى';
 
       final String recordClientUuid = existingRecord.value?.clientUuid ?? _generateClientUuid();
+      // توليد المعرف المحلي السالب قبل إرسال الطلب حتى يُسجّل في SyncQueue بنفس المعرف
+      final int initialRecordId =
+          existingRecord.value?.id ?? -DateTime.now().millisecondsSinceEpoch;
 
       // Prepare Record
       final record = DynamicReportRecord(
-        id: existingRecord.value?.id,
+        id: initialRecordId,
         clientUuid: recordClientUuid,
         reportId: report.value!.id!,
         createdBy: userName,

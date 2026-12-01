@@ -452,7 +452,9 @@ class HygieneReportDisplayView extends StatelessWidget {
         : (isGmRejected
             ? 'مرفوض'
             : (status == 'Closed' ? 'معتمد' : (status == 'Approved' ? 'معتمد' : '  /  / 2026م')));
-    final entryDate = controller.reportDate;
+    final entryDate = controller.reportTime.trim().isNotEmpty
+        ? '${controller.reportDate} - ${controller.reportTime}'
+        : controller.reportDate;
 
     return Container(
       width: width,

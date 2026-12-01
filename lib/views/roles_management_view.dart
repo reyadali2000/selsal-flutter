@@ -95,6 +95,16 @@ class RolesManagementController extends GetxController {
           ? 'custom_${DateTime.now().millisecondsSinceEpoch}'
           : roles.firstWhere((r) => r.id == id).code;
 
+      final cleanedPermissions = <String>{...permissions}
+        ..removeAll([
+          SystemPermissions.createWaterReports,
+          SystemPermissions.createRawMaterialReports,
+          SystemPermissions.createHygieneReports,
+          SystemPermissions.fillHealthReports,
+          SystemPermissions.viewReports,
+          SystemPermissions.viewHealthReports,
+        ]);
+
       final role = RoleModel(
         id: id,
         code: generatedCode,
@@ -102,7 +112,7 @@ class RolesManagementController extends GetxController {
         description: description?.trim(),
         color: color,
         iconName: iconName,
-        permissions: permissions,
+        permissions: cleanedPermissions.toList(),
         isSystem: isSystem,
       );
 
@@ -1679,6 +1689,7 @@ class RolesManagementView extends StatelessWidget {
           SystemPermissions.manageDailyWorkers,
           SystemPermissions.viewDailyWorkersCommitment,
           SystemPermissions.viewFactoryComplianceReport,
+          SystemPermissions.viewShiftReportsAnalysis,
         ],
       },
       {
@@ -1689,6 +1700,7 @@ class RolesManagementView extends StatelessWidget {
           SystemPermissions.manageUsers,
           SystemPermissions.manageRoles,
           SystemPermissions.manageSettings,
+          SystemPermissions.manageReportFrequencies,
           SystemPermissions.manageSignature,
           SystemPermissions.changePassword,
         ],

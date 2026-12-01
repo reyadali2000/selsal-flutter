@@ -3,6 +3,7 @@ import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 import '../models/raw_material_models.dart';
 import '../services/database_helper.dart';
+import '../services/factory_shifts_service.dart';
 import '../services/notification_service.dart';
 import '../services/user_session_service.dart';
 import '../services/api/api.dart';
@@ -14,6 +15,7 @@ class RawMaterialEntryController extends GetxController {
   final selectedCategory = Rx<RawMaterialCategoryInfo?>(null);
   final isFormVisible = false.obs;
   final isLoading = false.obs;
+  final isSaving = false.obs;
   final drafts = <RawMaterialReport>[].obs;
   int? activeDraftId;
 
@@ -214,6 +216,7 @@ class RawMaterialEntryController extends GetxController {
   }
 
   Future<void> saveReport({bool isDraft = false}) async {
+    if (isSaving.value) return;
     if (selectedCategory.value == null) {
       Get.snackbar('تنبيه', 'يرجى اختيار نوع المادة الخام',
           backgroundColor: Colors.orange.shade100, colorText: Colors.orange.shade900);
@@ -228,6 +231,7 @@ class RawMaterialEntryController extends GetxController {
       }
     }
 
+    isSaving.value = true;
     try {
       final category = selectedCategory.value!;
 
@@ -257,10 +261,16 @@ class RawMaterialEntryController extends GetxController {
 
       final branchId = Get.isRegistered<UserSessionService>() ? (UserSessionService.to.assignedBranchId ?? 1) : 1;
       final branchName = branchId == 2 ? 'مصنع سنحان' : 'مصنع أرتل';
+      final activeShift = await FactoryShiftsService.instance.getActiveShiftNow(branchId);
+      final int? activeShiftId = activeShift?.id;
+      final String activeShiftName = activeShift?.name ?? 'الوردية الأولى';
+
       final report = RawMaterialReport(
         id: activeDraftId,
         branchId: branchId,
         branchName: branchName,
+        shiftId: activeShiftId,
+        shiftName: activeShiftName,
         categoryKey: category.key,
         annexCode: category.annexCode,
         annexTitle: category.annexTitle,
@@ -289,6 +299,7 @@ class RawMaterialEntryController extends GetxController {
 
       int? effectiveReportId = activeDraftId;
       RawMaterialReport effectiveReport = report;
+      int? apiReportId;
 
       if (Get.isRegistered<RawMaterialsApiService>()) {
         try {
@@ -303,8 +314,8 @@ class RawMaterialEntryController extends GetxController {
             return map;
           }).toList();
           final allItems = [...generalWithTypes, ...annexWithTypes];
-          final apiReportId = await RawMaterialsApiService.to.saveTest(report.toJson(), allItems);
-          if (apiReportId != null && apiReportId > 0) {
+          apiReportId = await RawMaterialsApiService.to.saveTest(report.toJson(), allItems);
+          if (apiReportId != null && apiReportId != 0) {
             if (activeDraftId != null && activeDraftId != apiReportId) {
               await DatabaseHelper.instance.deleteRawMaterialReport(activeDraftId!);
             }
@@ -316,7 +327,30 @@ class RawMaterialEntryController extends GetxController {
         }
       }
 
-      // حفظ نسخة الكاش المحلي متطابقة مع معرف السيرفر
+      if (Get.isRegistered<RawMaterialsApiService>() &&
+          apiReportId == null &&
+          !isDraft) {
+        final draftFallback = effectiveReport.copyWith(approvalStatus: 'Draft');
+        final localDraftId = await DatabaseHelper.instance.saveRawMaterialReport(
+          reportId: effectiveReportId,
+          report: draftFallback,
+          generalResults: generalItems,
+          annexResults: annexItems,
+        );
+        activeDraftId = localDraftId;
+        await loadDrafts();
+        Get.snackbar(
+          'تعذر الرفع إلى السيرفر',
+          'رفض الخادم حفظ التقرير — تم حفظ بياناتك كمسودة محلية ولم يتم تفريغ النموذج حتى لا تضيع مدخلاتك.',
+          backgroundColor: Colors.orange.shade800,
+          colorText: Colors.white,
+          snackPosition: SnackPosition.TOP,
+          duration: const Duration(seconds: 5),
+        );
+        return;
+      }
+
+      // حفظ نسخة الكاش المحلي متطابقة مع معرف السيرفر (أو المعرف السالب الأوفلاين)
       final savedId = await DatabaseHelper.instance.saveRawMaterialReport(
         reportId: effectiveReportId,
         report: effectiveReport,
@@ -341,8 +375,10 @@ class RawMaterialEntryController extends GetxController {
         return;
       }
 
+      final bool isQueuedOffline = savedId < 0;
+
       // Send Notification to Quality Supervisor (Stage 1 of 3-level cycle)
-      if (Get.isRegistered<NotificationService>()) {
+      if (!isQueuedOffline && Get.isRegistered<NotificationService>()) {
         final session = Get.isRegistered<UserSessionService>() ? UserSessionService.to : null;
         final creatorName = (session != null && session.currentUserName.value.isNotEmpty)
             ? session.currentUserName.value
@@ -358,9 +394,11 @@ class RawMaterialEntryController extends GetxController {
       }
 
       Get.snackbar(
-        'تم الحفظ والرفع بنجاح',
-        'تم حفظ تقرير فحص المواد الخام ورفعه لمشرف الجودة للاعتماد',
-        backgroundColor: Colors.green.shade700,
+        isQueuedOffline ? 'تم الحفظ محلياً' : 'تم الحفظ والرفع بنجاح',
+        isQueuedOffline
+            ? 'تم حفظ التقرير محلياً في طابور المزامنة وسيتم رفعه تلقائياً عند عودة الاتصال'
+            : 'تم حفظ تقرير فحص المواد الخام ورفعه لمشرف الجودة للاعتماد',
+        backgroundColor: isQueuedOffline ? Colors.blue.shade700 : Colors.green.shade700,
         colorText: Colors.white,
         snackPosition: SnackPosition.TOP,
       );
@@ -370,6 +408,8 @@ class RawMaterialEntryController extends GetxController {
     } catch (e) {
       Get.snackbar('خطأ', 'فشل حفظ التقرير: $e',
           backgroundColor: Colors.red.shade700, colorText: Colors.white);
+    } finally {
+      isSaving.value = false;
     }
   }
 

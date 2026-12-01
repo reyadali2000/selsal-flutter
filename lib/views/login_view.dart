@@ -177,6 +177,12 @@ class _LoginViewState extends State<LoginView> with TickerProviderStateMixin {
           final prefs = await SharedPreferences.getInstance();
           await prefs.setBool('hasLoggedInBefore', true);
           Get.offAllNamed(AppRoutes.home);
+          if (apiResult.isOfflineLogin) {
+            AppToast.info(
+              'تم الدخول في وضع عدم الاتصال — سيتم مزامنة التقارير تلقائياً عند عودة الشبكة',
+              title: 'وضع عدم الاتصال',
+            );
+          }
           _notifyPendingApprovals();
           return;
         } else {
@@ -463,25 +469,29 @@ class _LoginViewState extends State<LoginView> with TickerProviderStateMixin {
 
           // المحتوى التفاعلي
           SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 48, vertical: 36),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // الشارة العلوية
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.20),
-                      ),
-                    ),
-                    child: const Row(
+            child: CustomScrollView(
+              slivers: [
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 48, vertical: 36),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // الشارة العلوية
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.20),
+                            ),
+                          ),
+                          child: const Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
@@ -653,6 +663,9 @@ class _LoginViewState extends State<LoginView> with TickerProviderStateMixin {
                 ],
               ),
             ),
+          ),
+          ],
+          ),
           ),
         ],
       ),

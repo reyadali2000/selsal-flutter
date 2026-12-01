@@ -215,16 +215,25 @@ class HygieneApiService extends GetxService {
 
   /// حفظ تقرير نظافة جديد (يدعم العمل أوفلاين والمزامنة التلقائية)
   Future<int?> saveReport(Map<String, dynamic> reportData) async {
+    final rawId = reportData['id'];
+    final int localEntityId = (rawId is int && rawId != 0)
+        ? rawId
+        : -DateTime.now().millisecondsSinceEpoch;
+    final payload = Map<String, dynamic>.from(reportData);
+    if (rawId is int && rawId < 0) {
+      payload['id'] = 0;
+    }
+
     final response = await _client.writeQueued(
       'POST',
       '/Hygiene/reports',
-      body: reportData,
+      body: payload,
       entityType: 'hygiene_report',
-      entityId: reportData['id'] is int ? reportData['id'] as int : null,
+      entityId: localEntityId,
     );
     if (response.isSuccess) {
       if (response.wasQueuedOffline) {
-        return (reportData['id'] is int && (reportData['id'] as int) > 0) ? reportData['id'] as int : null;
+        return localEntityId;
       }
       if (response.data is int) return response.data as int;
       if (response.data is Map && response.data['id'] != null) {
@@ -233,7 +242,7 @@ class HygieneApiService extends GetxService {
         if (idVal is String) return int.tryParse(idVal);
       }
       if (response.data is String) return int.tryParse(response.data.toString());
-      return (reportData['id'] is int && (reportData['id'] as int) > 0) ? reportData['id'] as int : null;
+      return (rawId is int && rawId > 0) ? rawId : null;
     }
     return null;
   }

@@ -508,10 +508,21 @@ class UserSessionService extends GetxService {
     return canExportPdf;
   }
 
+  /// هل يستخدم الدور مصفوفة الصلاحيات التفصيلية الجديدة لكل تقرير على حدة؟
+  bool get usesGranularReportMatrix {
+    final permissions = currentUser.value?.customPermissions ?? [];
+    return permissions.any((p) =>
+        p == SystemPermissions.deptQuality ||
+        p == SystemPermissions.deptFoodSafety ||
+        p.contains('_rpt_') ||
+        p.contains('_dyn_rpt_'));
+  }
+
   // دوال عامة للمطابقة والتحقق
   bool canFillReport(String reportKey) {
     if (isAdmin || isGeneralManager) return true;
     if (hasPermissionCode('fill_$reportKey')) return true;
+    if (usesGranularReportMatrix) return false;
     if (reportKey == 'rpt_final_product' || reportKey == 'rpt_raw_water') {
       return hasPermissionCode(SystemPermissions.createWaterReports);
     }
@@ -527,7 +538,8 @@ class UserSessionService extends GetxService {
   bool canViewReport(String reportKey) {
     if (isAdmin || isGeneralManager) return true;
     if (canFillReport(reportKey)) return true;
-    if (hasPermissionCode('view_$reportKey')) return true;
+    if (hasPermissionCode('view_$reportKey') || hasPermissionCode('enabled_$reportKey')) return true;
+    if (usesGranularReportMatrix) return false;
     if (reportKey == 'rpt_hygiene') return canViewHealthReports;
     return canViewReports;
   }
@@ -535,6 +547,7 @@ class UserSessionService extends GetxService {
   bool canPrintReport(String reportKey) {
     if (isAdmin || isGeneralManager) return true;
     if (hasPermissionCode('print_$reportKey')) return true;
+    if (usesGranularReportMatrix) return false;
     return canExportPdf;
   }
 
@@ -591,9 +604,22 @@ class UserSessionService extends GetxService {
   }
 
   // الصلاحيات الدقيقة: تعتمد حصراً على مصفوفة الصلاحيات المحددة للدور في قاعدة البيانات أو الإدارة العليا
-  bool get canCreateWaterReports => isAdmin || hasPermissionCode(SystemPermissions.createWaterReports);
-  bool get canCreateRawMaterialReports => isAdmin || hasPermissionCode(SystemPermissions.createRawMaterialReports);
-  bool get canCreateHygieneReports => isAdmin || hasPermissionCode(SystemPermissions.createHygieneReports);
+  bool get canCreateWaterReports =>
+      isAdmin ||
+      canFillFinalProduct ||
+      canFillRawWater ||
+      (!usesGranularReportMatrix &&
+          hasPermissionCode(SystemPermissions.createWaterReports));
+  bool get canCreateRawMaterialReports =>
+      isAdmin ||
+      canFillRawMaterial ||
+      (!usesGranularReportMatrix &&
+          hasPermissionCode(SystemPermissions.createRawMaterialReports));
+  bool get canCreateHygieneReports =>
+      isAdmin ||
+      canFillHygiene ||
+      (!usesGranularReportMatrix &&
+          hasPermissionCode(SystemPermissions.createHygieneReports));
   bool get canFillDynamicReports =>
       isAdmin || hasPermissionCode(SystemPermissions.fillDynamicReports) || canFillQualityDynamicReports || canFillFoodSafetyDynamicReports || hasAnySpecificDynamicReportPermission;
       
@@ -601,13 +627,31 @@ class UserSessionService extends GetxService {
     final permissions = currentUser.value?.customPermissions ?? [];
     return permissions.any((p) => p.startsWith('fill_dyn_rpt_'));
   }
+  bool get hasAnySpecificDynamicReportEnabledPermission {
+    final permissions = currentUser.value?.customPermissions ?? [];
+    return permissions.any((p) => p.startsWith('enabled_dyn_rpt_'));
+  }
   bool get canFillQualityDynamicReports =>
-      isAdmin || hasPermissionCode(SystemPermissions.fillQualityDynamicReports);
+      isAdmin ||
+      hasPermissionCode(SystemPermissions.fillQualityDynamicReports) ||
+      (isDepartmentEnabled(1) && hasAnySpecificDynamicReportPermission);
   bool get canFillFoodSafetyDynamicReports =>
-      isAdmin || hasPermissionCode(SystemPermissions.fillFoodSafetyDynamicReports);
+      isAdmin ||
+      hasPermissionCode(SystemPermissions.fillFoodSafetyDynamicReports) ||
+      (isDepartmentEnabled(2) && hasAnySpecificDynamicReportPermission);
   bool get canEditReports => isAdmin || hasPermissionCode(SystemPermissions.editReports);
   bool get canDeleteReports => isAdmin || hasPermissionCode(SystemPermissions.deleteReports);
-  bool get canViewReports => isAdmin || isGeneralManager || hasPermissionCode(SystemPermissions.viewReports) || hasAnySpecificDynamicReportViewPermission;
+  bool get canViewReports =>
+      isAdmin ||
+      isGeneralManager ||
+      canViewFinalProduct ||
+      canViewRawWater ||
+      canViewRawMaterial ||
+      hasAnySpecificDynamicReportViewPermission ||
+      hasAnySpecificDynamicReportEnabledPermission ||
+      hasAnySpecificDynamicReportPermission ||
+      (!usesGranularReportMatrix &&
+          hasPermissionCode(SystemPermissions.viewReports));
   
   bool get hasAnySpecificDynamicReportViewPermission {
     final permissions = currentUser.value?.customPermissions ?? [];
@@ -620,20 +664,37 @@ class UserSessionService extends GetxService {
   bool get canRejectReports => isAdmin || isGeneralManager || hasPermissionCode(SystemPermissions.rejectReports);
 
   bool get canDesignDynamicReports => isAdmin || hasPermissionCode(SystemPermissions.designDynamicReports);
-  bool get canFillHealthReports => isAdmin || hasPermissionCode(SystemPermissions.fillHealthReports);
-  bool get canViewHealthReports => isAdmin || isGeneralManager || hasPermissionCode(SystemPermissions.viewHealthReports);
+  bool get canFillHealthReports =>
+      isAdmin ||
+      canFillHygiene ||
+      (!usesGranularReportMatrix &&
+          hasPermissionCode(SystemPermissions.fillHealthReports));
+  bool get canViewHealthReports =>
+      isAdmin ||
+      isGeneralManager ||
+      canViewHygiene ||
+      (isDepartmentEnabled(2) &&
+          (hasAnySpecificDynamicReportViewPermission ||
+              hasAnySpecificDynamicReportEnabledPermission ||
+              hasAnySpecificDynamicReportPermission)) ||
+      (!usesGranularReportMatrix &&
+          hasPermissionCode(SystemPermissions.viewHealthReports));
   bool get canViewShifts => isAdmin || hasPermissionCode(SystemPermissions.viewShifts);
   bool get canManageShifts => isAdmin || hasPermissionCode(SystemPermissions.manageShifts);
   bool get canManageUsers => isAdmin || hasPermissionCode(SystemPermissions.manageUsers);
   bool get canManageRoles => isAdmin || hasPermissionCode(SystemPermissions.manageRoles);
   bool get canManageSettings => isAdmin || hasPermissionCode(SystemPermissions.manageSettings);
   bool get canManageProducts => isAdmin || hasPermissionCode(SystemPermissions.manageProducts);
+  bool get canManageReportFrequencies =>
+      isAdmin || hasPermissionCode(SystemPermissions.manageReportFrequencies);
   bool get canManageDailyWorkers =>
       isAdmin || hasPermissionCode(SystemPermissions.manageDailyWorkers);
   bool get canViewDailyWorkersCommitment =>
       isAdmin || hasPermissionCode(SystemPermissions.viewDailyWorkersCommitment);
   bool get canViewFactoryComplianceReport =>
       isAdmin || hasPermissionCode(SystemPermissions.viewFactoryComplianceReport);
+  bool get canViewShiftReportsAnalysis =>
+      isAdmin || hasPermissionCode(SystemPermissions.viewShiftReportsAnalysis);
   bool get canExportPdf => isAdmin || hasPermissionCode(SystemPermissions.exportPdf) || hasAnySpecificDynamicReportPrintPermission;
   
   bool get hasAnySpecificDynamicReportPrintPermission {
@@ -649,17 +710,26 @@ class UserSessionService extends GetxService {
       case HomeModule.dashboard:
         return true; // لوحة التحكم متاحة لجميع المستخدمين النشطين
       case HomeModule.reports:
-        return canViewReports || canViewHealthReports || canCreateWaterReports ||
-            canCreateRawMaterialReports || canCreateHygieneReports ||
-            canFillDynamicReports;
+        return canViewReports ||
+            canViewHealthReports ||
+            canCreateWaterReports ||
+            canCreateRawMaterialReports ||
+            canCreateHygieneReports ||
+            canFillDynamicReports ||
+            hasAnySpecificDynamicReportViewPermission ||
+            hasAnySpecificDynamicReportEnabledPermission;
       case HomeModule.quality:
-        // قسم الجودة فقط لمن يملك صلاحيات الجودة صراحةً — صلاحية تعبئة
-        // النماذج الديناميكية لسلامة الغذاء لا تفتح هذا القسم.
-        return canCreateWaterReports ||
+        return canFillFinalProduct ||
+            canFillRawWater ||
+            canFillRawMaterial ||
+            canCreateWaterReports ||
             canCreateRawMaterialReports ||
             canFillQualityDynamicReports;
       case HomeModule.health:
-        return canFillHealthReports || canCreateHygieneReports || canFillFoodSafetyDynamicReports;
+        return canFillHygiene ||
+            canFillHealthReports ||
+            canCreateHygieneReports ||
+            canFillFoodSafetyDynamicReports;
       case HomeModule.shifts:
         return canViewShifts || canManageShifts;
       case HomeModule.settings:

@@ -38,8 +38,17 @@ class WaterQualityApiService extends GetxService {
 
   /// حفظ أو تحديث تقرير فحص المياه ونتائجه (يدعم العمل أوفلاين والمزامنة التلقائية)
   Future<int?> saveLog(Map<String, dynamic> log, List<Map<String, dynamic>> results) async {
+    final rawId = log['id'];
+    final int localEntityId = (rawId is int && rawId != 0)
+        ? rawId
+        : -DateTime.now().millisecondsSinceEpoch;
+    final payloadLog = Map<String, dynamic>.from(log);
+    if (rawId is int && rawId < 0) {
+      payloadLog['id'] = null;
+    }
+
     final body = {
-      'log': log,
+      'log': payloadLog,
       'results': results,
     };
     final response = await _client.writeQueued(
@@ -47,12 +56,12 @@ class WaterQualityApiService extends GetxService {
       '/WaterQuality/logs',
       body: body,
       entityType: 'water_quality_log',
-      entityId: log['id'] is int ? log['id'] as int : null,
+      entityId: localEntityId,
     );
 
     if (response.isSuccess) {
       if (response.wasQueuedOffline) {
-        return (log['id'] is int && (log['id'] as int) > 0) ? log['id'] as int : null;
+        return localEntityId;
       }
       if (response.data is int) return response.data as int;
       if (response.data is Map && response.data['id'] != null) {
@@ -61,7 +70,7 @@ class WaterQualityApiService extends GetxService {
         if (idVal is String) return int.tryParse(idVal);
       }
       if (response.data is String) return int.tryParse(response.data.toString());
-      return (log['id'] is int && (log['id'] as int) > 0) ? log['id'] as int : null;
+      return (rawId is int && rawId > 0) ? rawId : null;
     }
     return null;
   }

@@ -1203,6 +1203,7 @@ class HygieneReportDisplayController extends GetxController {
       complianceMatrix: complianceMatrix,
       correctiveActions: correctiveActions,
       reportDate: reportDate,
+      reportTime: reportTime,
       supervisorName: supervisorName,
       branchName: branchName,
       shiftName: shiftName.value,

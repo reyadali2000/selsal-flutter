@@ -495,12 +495,41 @@ class HygieneReportController extends GetxController {
       }
 
       // إذا كانت المسودة المحلية تحمل معرّفاً مختلفاً عن معرّف السيرفر الجديد، نحذف المسودة المحلية القديمة لمنع الازدواجية
-      if (_activeDraftId != null && savedReportId != null && savedReportId > 0 && savedReportId != _activeDraftId) {
+      if (_activeDraftId != null && savedReportId != null && savedReportId != 0 && savedReportId != _activeDraftId) {
         await DatabaseHelper.instance.deleteHygieneReport(_activeDraftId!);
       }
 
+      if (Get.isRegistered<HygieneApiService>() &&
+          savedReportId == null &&
+          !isDraft) {
+        final localDraftId = await DatabaseHelper.instance.saveHygieneReport(
+          reportId: _activeDraftId,
+          branchId: branchId,
+          branchName: branchName,
+          shiftId: selectedShiftId.value,
+          shiftName: selectedShiftName.value,
+          supervisorName: supervisorName,
+          employees: employees,
+          criteria: criteria,
+          complianceMatrix: complianceMatrix,
+          correctiveActions: correctiveActions,
+          approvalStatus: 'Draft',
+        );
+        _activeDraftId = localDraftId;
+        await loadDrafts();
+        Get.snackbar(
+          'تعذر الرفع إلى السيرفر',
+          'رفض الخادم حفظ التقرير — تم حفظ بياناتك كمسودة محلية ولم يتم إغلاق النموذج حتى لا تضيع مدخلاتك.',
+          backgroundColor: Colors.orange.shade800,
+          colorText: Colors.white,
+          snackPosition: SnackPosition.TOP,
+          duration: const Duration(seconds: 5),
+        );
+        return;
+      }
+
       // حفظ نسخة الكاش المحلي دائماً (سواء في حالة الاتصال أو الأوفلاين)
-      final effectiveId = (savedReportId != null && savedReportId > 0) ? savedReportId : _activeDraftId;
+      final effectiveId = (savedReportId != null && savedReportId != 0) ? savedReportId : _activeDraftId;
       final localSavedId = await DatabaseHelper.instance.saveHygieneReport(
         reportId: effectiveId,
         branchId: branchId,
@@ -514,7 +543,7 @@ class HygieneReportController extends GetxController {
         correctiveActions: correctiveActions,
         approvalStatus: isDraft ? 'Draft' : 'Pending_QS',
       );
-      if (savedReportId == null || savedReportId <= 0) {
+      if (savedReportId == null || savedReportId == 0) {
         savedReportId = localSavedId;
       }
       
@@ -532,8 +561,10 @@ class HygieneReportController extends GetxController {
         return;
       }
 
-      // Trigger notification for Quality Manager
-      if (Get.isRegistered<NotificationService>()) {
+      final bool isQueuedOffline = savedReportId < 0;
+
+      // Trigger notification for Quality Manager when submitted online
+      if (!isQueuedOffline && Get.isRegistered<NotificationService>()) {
         try {
           final session = Get.isRegistered<UserSessionService>() ? UserSessionService.to : null;
           final creatorName = (session != null && session.currentUserName.value.isNotEmpty)
@@ -552,10 +583,12 @@ class HygieneReportController extends GetxController {
       }
 
       Get.snackbar(
-        'نجاح',
-        'تم حفظ التقرير ورفعه لمشرف الجودة للاعتماد',
-        backgroundColor: Colors.green.shade100,
-        colorText: Colors.green.shade900,
+        isQueuedOffline ? 'تم الحفظ محلياً' : 'نجاح',
+        isQueuedOffline
+            ? 'تم حفظ التقرير محلياً في طابور المزامنة وسيتم رفعه تلقائياً عند عودة الاتصال'
+            : 'تم حفظ التقرير ورفعه لمشرف الجودة للاعتماد',
+        backgroundColor: isQueuedOffline ? Colors.blue.shade100 : Colors.green.shade100,
+        colorText: isQueuedOffline ? Colors.blue.shade900 : Colors.green.shade900,
       );
       isReportOpen.value = false;
     } catch (error) {

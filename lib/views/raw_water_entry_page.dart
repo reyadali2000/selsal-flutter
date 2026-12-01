@@ -1009,44 +1009,72 @@ class RawWaterEntryPage extends StatelessWidget {
 
   Widget _buildComplianceSection() {
     return Obx(() {
-      final isValid = controller.isAllCompliant.value;
+      final readingsOk = controller.isAllCompliant.value;
+      final decision = controller.isCompliantDecision.value;
 
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _buildSectionHeader('قرار المطابقة النهائي', Icons.gavel_outlined, AppColors.primaryDark),
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
             decoration: BoxDecoration(
-              color: isValid ? Colors.green.shade50 : Colors.red.shade50,
-              border: Border.all(color: isValid ? Colors.green.shade300 : Colors.red.shade300),
-              borderRadius: BorderRadius.circular(14),
+              color: readingsOk ? Colors.green.shade50 : Colors.orange.shade50,
+              border: Border.all(color: readingsOk ? Colors.green.shade200 : Colors.orange.shade200),
+              borderRadius: BorderRadius.circular(12),
             ),
             child: Row(
               children: [
                 Icon(
-                  isValid ? Icons.check_circle : Icons.warning_rounded,
-                  color: isValid ? Colors.green.shade700 : Colors.red.shade700,
+                  readingsOk ? Icons.info_outline : Icons.warning_amber_rounded,
+                  size: 18,
+                  color: readingsOk ? Colors.green.shade700 : Colors.orange.shade800,
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    isValid ? 'العينة مطابقة للمواصفات القياسية المعتمدة' : 'يوجد قراءات غير مطابقة، يتطلب اتخاذ إجراءات تصحيحية',
+                    readingsOk
+                        ? 'مؤشر القراءات: كافة القراءات المدخلة ضمن الحدود القياسية.'
+                        : 'مؤشر القراءات: توجد قراءات غير مطابقة أو غير مكتملة.',
                     style: TextStyle(
                       fontFamily: 'Tajawal',
-                      color: isValid ? Colors.green.shade900 : Colors.red.shade900,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 13.5,
+                      color: readingsOk ? Colors.green.shade900 : Colors.orange.shade900,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 12.5,
                     ),
                   ),
                 ),
               ],
             ),
           ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: _buildComplianceChoiceButton(
+                  label: 'مطابق للمواصفات',
+                  icon: Icons.check_circle_outline,
+                  selected: decision == true,
+                  activeColor: Colors.green.shade700,
+                  onTap: () => controller.isCompliantDecision.value = true,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _buildComplianceChoiceButton(
+                  label: 'غير مطابق',
+                  icon: Icons.cancel_outlined,
+                  selected: decision == false,
+                  activeColor: Colors.red.shade700,
+                  onTap: () => controller.isCompliantDecision.value = false,
+                ),
+              ),
+            ],
+          ),
 
-          if (!isValid) ...[
+          if (decision == false) ...[
             const SizedBox(height: 16),
             AppTextField(
               controller: controller.ncrNumberController,
@@ -1075,6 +1103,53 @@ class RawWaterEntryPage extends StatelessWidget {
         ],
       );
     });
+  }
+
+  Widget _buildComplianceChoiceButton({
+    required String label,
+    required IconData icon,
+    required bool selected,
+    required Color activeColor,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 12),
+        decoration: BoxDecoration(
+          color: selected ? activeColor : Colors.grey.shade50,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: selected ? activeColor : Colors.grey.shade300,
+            width: selected ? 1.8 : 1,
+          ),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              icon,
+              size: 20,
+              color: selected ? Colors.white : activeColor,
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontFamily: 'Tajawal',
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.bold,
+                  color: selected ? Colors.white : Colors.black87,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildDraftsList(BuildContext context) {

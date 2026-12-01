@@ -343,6 +343,27 @@ class DynamicFieldWidget extends StatelessWidget {
     );
   }
 
+  DateTime? _parseInitialDate() {
+    final raw = initialValue?.toString().trim();
+    if (raw == null || raw.isEmpty) return null;
+    final normalized = raw.replaceAll('/', '-');
+    return DateTime.tryParse(normalized) ?? DateTime.tryParse(normalized.split(' ').first);
+  }
+
+  TimeOfDay? _parseInitialTime() {
+    final raw = initialValue?.toString().trim();
+    if (raw == null || raw.isEmpty) return null;
+    final timePart = raw.contains(' ') ? raw.split(' ').last : raw;
+    final parts = timePart.split(':');
+    if (parts.length < 2) return null;
+    final hour = int.tryParse(parts[0]);
+    final minute = int.tryParse(parts[1]);
+    if (hour == null || minute == null || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+      return null;
+    }
+    return TimeOfDay(hour: hour, minute: minute);
+  }
+
   Widget _buildDateTimeField(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isDatetime = field.fieldType == 'datetime';
@@ -350,11 +371,17 @@ class DynamicFieldWidget extends StatelessWidget {
       onTap: () async {
         final navigator = Navigator.of(context);
         if (field.fieldType == 'date' || isDatetime) {
+          final firstDate = DateTime(2000);
+          final lastDate = DateTime(2101);
+          final parsed = _parseInitialDate();
+          final initialDate = (parsed != null && !parsed.isBefore(firstDate) && !parsed.isAfter(lastDate))
+              ? parsed
+              : DateTime.now();
           final DateTime? picked = await showDatePicker(
             context: navigator.context,
-            initialDate: DateTime.now(),
-            firstDate: DateTime(2000),
-            lastDate: DateTime(2101),
+            initialDate: initialDate,
+            firstDate: firstDate,
+            lastDate: lastDate,
           );
           if (picked == null) return;
 
@@ -362,7 +389,7 @@ class DynamicFieldWidget extends StatelessWidget {
             if (!navigator.mounted) return;
             final TimeOfDay? pickedTime = await showTimePicker(
               context: navigator.context,
-              initialTime: TimeOfDay.now(),
+              initialTime: _parseInitialTime() ?? TimeOfDay.now(),
             );
             if (pickedTime == null) return;
             final dt = DateTime(picked.year, picked.month, picked.day, pickedTime.hour, pickedTime.minute);
@@ -373,7 +400,7 @@ class DynamicFieldWidget extends StatelessWidget {
         } else if (field.fieldType == 'time') {
           final TimeOfDay? picked = await showTimePicker(
             context: navigator.context,
-            initialTime: TimeOfDay.now(),
+            initialTime: _parseInitialTime() ?? TimeOfDay.now(),
           );
           if (picked != null) {
             final now = DateTime.now();

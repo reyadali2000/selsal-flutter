@@ -52,27 +52,39 @@ class ReportsController extends GetxController {
   }
 
   Future<void> loadReadings() async {
-    isLoading.value = true;
-    try {
-      final branchId = Get.isRegistered<UserSessionService>()
-          ? UserSessionService.to.effectiveBranchFilter
-          : null;
+    final branchId = Get.isRegistered<UserSessionService>()
+        ? UserSessionService.to.effectiveBranchFilter
+        : null;
 
+    // 1) العرض الفوري من SQLite المحلي أولاً لتفادي الانتظار عند ضعف الشبكة
+    List<WaterQualityLog> unsyncedLocal = [];
+    try {
+      final localData = await DatabaseHelper.instance.getAllWaterQualityLogs(branchId: branchId);
+      unsyncedLocal = localData.where((l) => (l.id ?? 0) < 0).toList();
+      if (localData.isNotEmpty) {
+        readings.assignAll(localData);
+        isLoading.value = false;
+      } else {
+        isLoading.value = true;
+      }
+    } catch (_) {
+      isLoading.value = true;
+    }
+
+    // 2) التحديث من السيرفر في الخلفية مع الحفاظ على السجلات الأوفلاين غير المزامَنة
+    try {
       if (Get.isRegistered<WaterQualityApiService>()) {
-        try {
-          final apiLogs = await WaterQualityApiService.to.getLogs(branchId: branchId);
-          readings.value = apiLogs.map((e) => WaterQualityLog.fromMap(e)).toList();
-          isLoading.value = false;
-          return;
-        } catch (e) {
-          debugPrint('API loadReadings error: $e');
+        final apiLogs = await WaterQualityApiService.to.getLogs(branchId: branchId);
+        if (apiLogs.isNotEmpty || readings.isEmpty) {
+          final serverList = apiLogs.map((e) => WaterQualityLog.fromMap(e)).toList();
+          readings.value = [...unsyncedLocal, ...serverList];
         }
       }
-
-      final data = await DatabaseHelper.instance.getAllWaterQualityLogs(branchId: branchId);
-      readings.assignAll(data);
     } catch (e) {
-      Get.snackbar('خطأ', 'فشل في تحميل التقارير: $e', snackPosition: SnackPosition.TOP);
+      debugPrint('API loadReadings error: $e');
+      if (readings.isEmpty) {
+        Get.snackbar('خطأ', 'فشل في تحميل التقارير: $e', snackPosition: SnackPosition.TOP);
+      }
     } finally {
       isLoading.value = false;
     }

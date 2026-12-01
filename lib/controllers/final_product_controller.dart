@@ -108,21 +108,36 @@ class FinalProductController extends GetxController {
   }
 
   Future<void> loadReports({bool silent = false}) async {
-    if (!silent) isLoading.value = true;
     final branchId =
         Get.isRegistered<UserSessionService>()
             ? UserSessionService.to.effectiveBranchFilter
             : null;
+    final dbHelper = DatabaseHelper.instance;
 
-    // الـ API هو المصدر الأساسي للبيانات (SQL Server) — التحميل منه أولاً
+    // 1) جلب السجلات المحلية أولاً (للعرض الفوري وللاحتفاظ بالتقارير الأوفلاين id < 0)
+    final localLogs = await dbHelper.getWaterQualityLogsByCategory(
+      'Final Product',
+      branchId: branchId,
+    );
+    final unsyncedLocal =
+        localLogs.where((l) => (l.id ?? 0) < 0).toList();
+    if (localLogs.isNotEmpty) {
+      reportsList.value = localLogs;
+      if (!silent) isLoading.value = false;
+    } else if (!silent) {
+      isLoading.value = true;
+    }
+
+    // 2) جلب السجلات من الـ API ودمج السجلات الأوفلاين غير المزامَنة معها
     if (Get.isRegistered<WaterQualityApiService>()) {
       try {
         final apiLogs = await WaterQualityApiService.to.getLogs(
           branchId: branchId,
           category: 'Final Product',
         );
-        reportsList.value =
+        final serverList =
             apiLogs.map((e) => WaterQualityLog.fromMap(e)).toList();
+        reportsList.value = [...unsyncedLocal, ...serverList];
         if (!silent) isLoading.value = false;
         return;
       } catch (e) {
@@ -130,55 +145,66 @@ class FinalProductController extends GetxController {
       }
     }
 
-    // مسار احتياطي: قاعدة البيانات المحلية
-    final dbHelper = DatabaseHelper.instance;
-    reportsList.value = await dbHelper.getWaterQualityLogsByCategory(
-      'Final Product',
-      branchId: branchId,
-    );
+    reportsList.value = localLogs;
     if (!silent) isLoading.value = false;
   }
 
   Future<void> _loadReferenceData() async {
-    isLoading.value = true;
     final dbHelper = DatabaseHelper.instance;
     final userBranchId =
         Get.isRegistered<UserSessionService>()
             ? UserSessionService.to.effectiveBranchFilter
             : null;
 
-    // الـ API هو المصدر الأساسي للبيانات المرجعية (الورديات، العبوات، البارامترات، المواصفات)
+    // 1) التحميل الفوري من SQLite المحلي أولاً لفتح الشاشة فوراً حتى عند ضعف الشبكة
+    shifts.value = await dbHelper.getShiftsForBranch(userBranchId);
+    if (isClosed) return;
+    products.value = await dbHelper.getActiveProducts(branchId: userBranchId);
+    if (isClosed) return;
+    testParameters.value = await dbHelper.getTestParameters();
+    if (isClosed) return;
+
+    final bool hasLocalCache =
+        shifts.isNotEmpty || products.isNotEmpty || testParameters.isNotEmpty;
+    if (hasLocalCache) {
+      _applyLoadedReferenceSelections(userBranchId);
+      await _applyProductStandards();
+      isLoading.value = false;
+    } else {
+      isLoading.value = true;
+    }
+
+    // 2) التحديث المتوازي من الـ API في الخلفية
     if (Get.isRegistered<MasterDataApiService>()) {
       try {
-        final apiShifts = await MasterDataApiService.to.getShifts(
-          branchId: userBranchId,
-        );
+        final results = await Future.wait([
+          MasterDataApiService.to.getShifts(branchId: userBranchId),
+          MasterDataApiService.to.getProducts(branchId: userBranchId),
+          MasterDataApiService.to.getTestParameters(),
+          MasterDataApiService.to.getQualityStandards(waterType: 'Final Product'),
+        ]);
         if (isClosed) return;
+
+        final apiShifts = results[0];
+        final apiProducts = results[1];
+        final apiParams = results[2];
+        final apiStandards = results[3];
+
         if (apiShifts.isNotEmpty) {
           shifts.value = apiShifts.map((e) => Shift.fromMap(e)).toList();
         }
-        final apiProducts = await MasterDataApiService.to.getProducts(
-          branchId: userBranchId,
-        );
-        if (isClosed) return;
         if (apiProducts.isNotEmpty) {
           final mappedProducts =
               apiProducts.map((e) => Product.fromMap(e)).toList();
           products.value = mappedProducts;
           dbHelper.syncProducts(mappedProducts).catchError((_) {});
         }
-        final apiParams = await MasterDataApiService.to.getTestParameters();
-        if (isClosed) return;
         if (apiParams.isNotEmpty) {
           final mappedParams =
               apiParams.map((e) => TestParameter.fromMap(e)).toList();
           testParameters.value = mappedParams;
           dbHelper.syncTestParameters(mappedParams).catchError((_) {});
         }
-        final apiStandards = await MasterDataApiService.to.getQualityStandards(
-          waterType: 'Final Product',
-        );
-        if (isClosed) return;
         if (apiStandards.isNotEmpty) {
           final mappedStandards =
               apiStandards.map((e) => QualityStandard.fromMap(e)).toList();
@@ -196,23 +222,12 @@ class FinalProductController extends GetxController {
     }
 
     if (isClosed) return;
+    _applyLoadedReferenceSelections(userBranchId);
+    await _applyProductStandards();
+    isLoading.value = false;
+  }
 
-    // مسار احتياطي: تعبئة ما لم يُجلب من الـ API من قاعدة البيانات المحلية
-    if (shifts.isEmpty) {
-      // ورديات مصنع المستخدم الحالي فقط — لكل مصنع وردياته الخاصة
-      shifts.value = await dbHelper.getShiftsForBranch(userBranchId);
-    }
-    if (isClosed) return;
-    if (products.isEmpty) {
-      // العبوات النشطة المرئية لهذا المستخدم حسب مصنعهم (مصفاة بالفرع)
-      products.value = await dbHelper.getActiveProducts(branchId: userBranchId);
-    }
-    if (isClosed) return;
-    if (testParameters.isEmpty) {
-      testParameters.value = await dbHelper.getTestParameters();
-    }
-    if (isClosed) return;
-
+  void _applyLoadedReferenceSelections(int? userBranchId) {
     if (shifts.isNotEmpty) {
       selectedShiftObj.value ??= shifts.first;
     }
@@ -234,9 +249,6 @@ class FinalProductController extends GetxController {
       selectedBottleSize.value = '';
       bottleSizeController.text = '';
     }
-
-    await _applyProductStandards();
-    isLoading.value = false;
   }
 
   Future<void> _applyProductStandards() async {
@@ -436,6 +448,7 @@ class FinalProductController extends GetxController {
   }
 
   Future<void> submitForm({bool isDraft = false}) async {
+    if (isSaving.value) return;
     if (Get.isRegistered<UserSessionService>() &&
         !UserSessionService.to.canCreateWaterReports) {
       Get.snackbar(
@@ -583,32 +596,34 @@ class FinalProductController extends GetxController {
       );
     }
 
+    isSaving.value = true;
     try {
       WaterQualityLog effectiveLog = log;
       List<WaterQualityResult> effectiveResults = results;
 
       final int? previousLocalId = currentLogId;
+      int? apiSavedId;
       // المزامنة مع الـ API أولاً (المصدر الأساسي للبيانات)، ثم الحفظ في الكاش المحلي
       if (Get.isRegistered<WaterQualityApiService>()) {
         try {
-          final savedId = await WaterQualityApiService.to.saveLog(
+          apiSavedId = await WaterQualityApiService.to.saveLog(
             log.toMap(),
             results.map((r) => r.toMap()).toList(),
           );
-          if (savedId != null && savedId > 0) {
-            if (previousLocalId != null && previousLocalId != savedId) {
+          if (apiSavedId != null && apiSavedId != 0) {
+            if (previousLocalId != null && previousLocalId != apiSavedId) {
               await DatabaseHelper.instance.deleteWaterQualityReport(
                 previousLocalId,
               );
             }
-            currentLogId = savedId;
-            effectiveLog = log.copyWith(id: savedId);
+            currentLogId = apiSavedId;
+            effectiveLog = log.copyWith(id: apiSavedId);
             effectiveResults =
                 results
                     .map(
                       (r) => WaterQualityResult(
                         id: r.id,
-                        logId: savedId,
+                        logId: apiSavedId!,
                         parameterId: r.parameterId,
                         numericResult: r.numericResult,
                         textResult: r.textResult,
@@ -623,15 +638,41 @@ class FinalProductController extends GetxController {
         }
       }
 
-      // حفظ نسخة الكاش المحلي متطابقة مع معرّف السيرفر
-      await DatabaseHelper.instance.saveWaterQualityReport(
+      // إذا رفض السيرفر الطلب صراحةً (apiSavedId == null مع وجود خدمة API وعدم كونه مسودة محلية)
+      // نحفظ نسخة مسودة محلية ونُبقي النموذج مفتوحاً لحماية بيانات المدخل من الضياع
+      if (Get.isRegistered<WaterQualityApiService>() &&
+          apiSavedId == null &&
+          !isDraft) {
+        final draftFallback = effectiveLog.copyWith(approvalStatus: 'Draft');
+        final localDraftId = await DatabaseHelper.instance.saveWaterQualityReport(
+          draftFallback,
+          effectiveResults,
+        );
+        currentLogId = localDraftId;
+        await loadReports();
+        Get.snackbar(
+          'تعذر الرفع إلى السيرفر',
+          'رفض الخادم حفظ التقرير — تم حفظ بياناتك كمسودة محلية ولم يتم تفريغ النموذج حتى لا تضيع مدخلاتك.',
+          backgroundColor: Colors.orange.shade800,
+          colorText: Colors.white,
+          snackPosition: SnackPosition.TOP,
+          duration: const Duration(seconds: 5),
+        );
+        return;
+      }
+
+      // حفظ نسخة الكاش المحلي متطابقة مع معرّف السيرفر (أو المعرف السالب الأوفلاين)
+      final localSavedId = await DatabaseHelper.instance.saveWaterQualityReport(
         effectiveLog,
         effectiveResults,
       );
+      currentLogId ??= localSavedId;
       await loadReports();
 
-      // Trigger notification if submitted for approval
-      if (!isDraft && Get.isRegistered<NotificationService>()) {
+      final bool isQueuedOffline = (currentLogId ?? 0) < 0;
+
+      // Trigger notification if submitted for approval online
+      if (!isDraft && !isQueuedOffline && Get.isRegistered<NotificationService>()) {
         final creatorName = sampleTakerController.text.trim();
         NotificationService.to.sendNotification(
           title: 'تقرير فحص منتج نهائي جديد',
@@ -644,13 +685,15 @@ class FinalProductController extends GetxController {
       }
 
       Get.snackbar(
-        'نجاح',
+        isQueuedOffline ? 'تم الحفظ محلياً' : 'نجاح',
         isDraft
             ? 'تم حفظ المسودة بنجاح'
-            : (hasPendingMicro
-                ? 'تم رفع التقرير وهو بانتظار اعتماد مشرف الجودة. ملاحظة: الفحوصات الميكروبيولوجية تُكمل لاحقاً وستتطلب جولة اعتماد ثانية.'
-                : 'تم رفع تقرير فحص المنتج النهائي بنجاح وهو بانتظار اعتماد مشرف الجودة'),
-        backgroundColor: isDraft ? Colors.blue.shade700 : Colors.green.shade600,
+            : (isQueuedOffline
+                ? 'تم حفظ التقرير محلياً في طابور المزامنة وسيتم رفعه تلقائياً عند عودة الاتصال'
+                : (hasPendingMicro
+                    ? 'تم رفع التقرير وهو بانتظار اعتماد مشرف الجودة. ملاحظة: الفحوصات الميكروبيولوجية تُكمل لاحقاً وستتطلب جولة اعتماد ثانية.'
+                    : 'تم رفع تقرير فحص المنتج النهائي بنجاح وهو بانتظار اعتماد مشرف الجودة')),
+        backgroundColor: (isDraft || isQueuedOffline) ? Colors.blue.shade700 : Colors.green.shade600,
         colorText: Colors.white,
         snackPosition: SnackPosition.BOTTOM,
         margin: const EdgeInsets.all(16),
@@ -665,6 +708,8 @@ class FinalProductController extends GetxController {
         backgroundColor: Colors.redAccent,
         colorText: Colors.white,
       );
+    } finally {
+      isSaving.value = false;
     }
   }
 

@@ -776,7 +776,7 @@ class SettingsView extends StatelessWidget {
               children: [
                 _buildStandardItem('الأملاح الذائبة الكلية (TDS)', '100 - 250 ملغ/لتر', 'SASO GSO 1025'),
                 _buildStandardItem('الرقم الهيدروجيني (pH)', '6.5 - 8.5', 'SASO GSO 1025'),
-                _buildStandardItem('الكلور المتبقي الحر', '0.2 - 0.5 جزء في المليون', 'مياه معالجة'),
+                _buildStandardItem('الكلور المتبقي الحر', '0.0 - 0.5 جزء في المليون', 'مياه معالجة'),
                 _buildStandardItem('البرومات (Bromate)', 'أقل من 10 ميكروغرام/لتر', 'حد إلزامي SFDA'),
                 _buildStandardItem('التعقيم بالأوزون', '0.05 - 0.2 ملغ/لتر عند التعبئة', 'نقاء بيولوجي'),
               ],

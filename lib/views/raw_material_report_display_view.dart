@@ -774,7 +774,7 @@ class RawMaterialReportDisplayView extends StatelessWidget {
                 child: _buildSignatureBoxUI(
                   roleTitle: 'منفذ الفحص (مفتش الجودة)',
                   signerName: report.inspectorName.isNotEmpty ? report.inspectorName : 'مفتش الجودة',
-                  dateStr: report.dateStr,
+                  dateStr: DynamicReportPdfGenerator.formatArabicDate(report.createdAt),
                   isApproved: true,
                   signatureBytes: controller.inspectorSignatureBytes.value,
                 ),
@@ -1642,7 +1642,7 @@ class RawMaterialReportDisplayView extends StatelessWidget {
           sigCol(
             'مفتش الجودة',
             inspector,
-            report.dateStr,
+            DynamicReportPdfGenerator.formatArabicDate(report.createdAt),
             signatureBytes: controller.inspectorSignatureBytes.value,
             isApproved: true,
           ),

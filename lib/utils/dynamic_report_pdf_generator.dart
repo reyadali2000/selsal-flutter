@@ -1481,6 +1481,7 @@ static pw.Widget _buildHeader(pw.MemoryImage? logoImage, pw.Font ttf, pw.Font tt
           // توقيع المراقب داخل الجدول
           final val = r[col.key]?.toString() ?? '';
           final bool isSigned = val.isNotEmpty && (val.contains('معتمد') || val.contains('✓') || val.contains('تم التوقيع'));
+          final String signedTime = (isSigned && val.contains('|')) ? val.split('|').last.trim() : '';
 
           cellWidgets.add(
             pw.Container(
@@ -1488,22 +1489,40 @@ static pw.Widget _buildHeader(pw.MemoryImage? logoImage, pw.Font ttf, pw.Font tt
               alignment: pw.Alignment.center,
               child: isSigned
                   ? pw.Container(
-                      padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                      padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 1.5),
                       decoration: pw.BoxDecoration(
                         border: pw.Border.all(color: PdfColors.green700, width: 0.8),
                         borderRadius: const pw.BorderRadius.all(pw.Radius.circular(3)),
                         color: PdfColors.green50,
                       ),
-                      child: pw.Row(
+                      child: pw.Column(
                         mainAxisSize: pw.MainAxisSize.min,
+                        crossAxisAlignment: pw.CrossAxisAlignment.center,
                         children: [
-                          _buildPdfCheckbox(true, true),
-                          pw.SizedBox(width: 2.5),
-                          pw.Text(
-                            'معتمد',
-                            style: pw.TextStyle(font: ttfBold, fontSize: cellFontSize, color: PdfColors.green800),
-                            textAlign: pw.TextAlign.center,
+                          pw.Row(
+                            mainAxisSize: pw.MainAxisSize.min,
+                            children: [
+                              _buildPdfCheckbox(true, true),
+                              pw.SizedBox(width: 2.5),
+                              pw.Text(
+                                'معتمد',
+                                style: pw.TextStyle(font: ttfBold, fontSize: cellFontSize, color: PdfColors.green800),
+                                textAlign: pw.TextAlign.center,
+                              ),
+                            ],
                           ),
+                          if (signedTime.isNotEmpty) ...[
+                            pw.SizedBox(height: 1),
+                            pw.Text(
+                              signedTime,
+                              style: pw.TextStyle(
+                                font: ttf,
+                                fontSize: (cellFontSize - 1.2).clamp(5.5, 8.0),
+                                color: PdfColors.green900,
+                              ),
+                              textAlign: pw.TextAlign.center,
+                            ),
+                          ],
                         ],
                       ),
                     )
@@ -1827,9 +1846,7 @@ static pw.Widget _buildHeader(pw.MemoryImage? logoImage, pw.Font ttf, pw.Font tt
         : (record.gmApprovedAt != null
             ? formatArabicDate(record.gmApprovedAt!)
             : (isGmDone || isGmRejected ? formatArabicDate(DateTime.now()) : '  /  / 2026م'));
-    final entryDate = record.createdAt != null
-        ? DateFormat('yyyy/MM/dd').format(record.createdAt!)
-        : DateFormat('yyyy/MM/dd').format(DateTime.now());
+    final entryDate = formatArabicDate(record.createdAt ?? DateTime.now());
 
     final creatorHeader = _buildHeaderCell('منفذ الفحص', ttfBold);
     final creatorCell = _buildSignatureCell(

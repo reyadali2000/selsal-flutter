@@ -15,6 +15,23 @@ class SyncQueue {
 
   Future<Database> get _db => DatabaseHelper.instance.database;
 
+  Future<void> _ensureSyncedUuidsTable(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS synced_client_uuids (
+        client_uuid TEXT PRIMARY KEY,
+        synced_at TEXT
+      )
+    ''');
+  }
+
+  String? _extractClientUuid(dynamic body) {
+    if (body is Map && body['client_uuid'] != null) {
+      final v = body['client_uuid'].toString().trim();
+      if (v.isNotEmpty) return v;
+    }
+    return null;
+  }
+
   /// إضافة عملية كتابة فاشلة إلى الطابور لتُعاد لاحقاً مع منع التكرار (Deduplication).
   Future<int> enqueue({
     required String method,
@@ -25,6 +42,22 @@ class SyncQueue {
   }) async {
     final now = DateTime.now().toIso8601String();
     final db = await _db;
+    await _ensureSyncedUuidsTable(db);
+    final clientUuid = _extractClientUuid(body);
+
+    // إذا تم تأكيد مزامنة هذا الـ client_uuid مسبقاً فلا يُعاد إدراجه أبداً
+    if (clientUuid != null) {
+      final alreadySynced = await db.query(
+        'synced_client_uuids',
+        where: 'client_uuid = ?',
+        whereArgs: [clientUuid],
+        limit: 1,
+      );
+      if (alreadySynced.isNotEmpty) {
+        return 0;
+      }
+    }
+
     final bodyJson = body != null ? jsonEncode(body) : null;
 
     // فحص ما إذا كانت هناك عملية مطابقة في الطابور بحالة معلّقة أو قيد المعالجة
@@ -46,11 +79,13 @@ class SyncQueue {
         isMatch = true;
       } else if (bodyJson != null && existingBody != null && bodyJson == existingBody) {
         isMatch = true;
-      } else if (body is Map && body['client_uuid'] != null && existingBody != null) {
-        final clientUuid = body['client_uuid'].toString();
-        if (clientUuid.isNotEmpty && existingBody.contains(clientUuid)) {
-          isMatch = true;
-        }
+      } else if (clientUuid != null && existingBody != null) {
+        try {
+          final decoded = jsonDecode(existingBody);
+          if (decoded is Map && decoded['client_uuid']?.toString() == clientUuid) {
+            isMatch = true;
+          }
+        } catch (_) {}
       }
 
       if (isMatch) {
@@ -140,24 +175,73 @@ class SyncQueue {
     return Sqflite.firstIntValue(result) ?? 0;
   }
 
-  /// نجاح العملية → تُحذف من الطابور (لا حاجة لاحتفاظ بسجل منها).
-  Future<void> markDone(int id) async {
+  /// نجاح العملية → تسجيل client_uuid كمنتهٍ وحذف الطلب من الطابور.
+  Future<void> markDone(int id, {String? clientUuid}) async {
     final db = await _db;
+    if (clientUuid != null && clientUuid.trim().isNotEmpty) {
+      await _ensureSyncedUuidsTable(db);
+      await db.insert(
+        'synced_client_uuids',
+        {
+          'client_uuid': clientUuid.trim(),
+          'synced_at': DateTime.now().toIso8601String(),
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+    }
     await db.delete(table, where: 'id = ?', whereArgs: [id]);
   }
 
   /// فشل العملية → تُحفظ مع زيادة المحاولات وتأخير الإعادة (exponential backoff).
   /// بعد [maxAttempts] محاولات تُعلّم كـ 'failed' لتبقى للمراجعة اليدوية.
-  Future<void> markFailed(int id, String error, {bool isNetworkError = false, int maxAttempts = 5}) async {
+  Future<void> markFailed(
+    int id,
+    String error, {
+    bool isNetworkError = false,
+    bool isTimeout = false,
+    int maxAttempts = 5,
+  }) async {
     final db = await _db;
     final rows = await db.query(table, where: 'id = ?', whereArgs: [id]);
     if (rows.isEmpty) return;
 
     final currentAttempts = rows.first['attempts'] as int? ?? 0;
+    final method = (rows.first['method'] as String? ?? '').toUpperCase();
 
-    // أخطاء الشبكة المؤقتة (انقطاع الاتصال / انتهاء المهلة) لا تُحسب ضمن الحد الأقصى للمحاولات،
-    // لضمان عدم وسم تقارير المستخدم كـ 'failed' نهائياً بسبب انقطاع الإنترنت أو توقف السيرفر.
-    if (isNetworkError) {
+    // عند انتهاء مهلة طلب POST (Timeout)، قد يكون السيرفر استلم التقرير وحفظه فعلاً،
+    // لذا نحدّد المحاولات بحد أقصى (مرتين) بدلاً من التكرار اللانهائي لمنع تدبيل التقارير.
+    if (isTimeout && method == 'POST') {
+      final attempts = currentAttempts + 1;
+      if (attempts >= 2) {
+        await db.update(
+          table,
+          {
+            'status': 'failed',
+            'attempts': attempts,
+            'last_error': 'انتهت المهلة أثناء الإرسال — أُوقفت الإعادة التلقائية منعاً للتكرار: $error',
+          },
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+        return;
+      }
+      final nextRetry = DateTime.now().add(const Duration(seconds: 10)).toIso8601String();
+      await db.update(
+        table,
+        {
+          'status': 'pending',
+          'attempts': attempts,
+          'last_error': error,
+          'next_retry_at': nextRetry,
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      return;
+    }
+
+    // انقطاع الاتصال الصريح (SocketException) قبل وصول الطلب للسيرفر: آمن لإعادة المحاولة.
+    if (isNetworkError && !isTimeout) {
       final backoffStep = (currentAttempts < 8) ? currentAttempts : 8;
       final delaySeconds = (1 << backoffStep).clamp(2, 300);
       final nextRetry = DateTime.now().add(Duration(seconds: delaySeconds)).toIso8601String();
@@ -217,20 +301,20 @@ class SyncQueue {
     required int newServerId,
   }) async {
     final db = await _db;
-    final oldPathSegment = '//';
-    final newPathSegment = '//';
-    final oldEndSegment = '/';
-    final newEndSegment = '/';
+    final oldPathSegment = '/$oldLocalId/';
+    final newPathSegment = '/$newServerId/';
+    final oldEndSegment = '/$oldLocalId';
+    final newEndSegment = '/$newServerId';
 
     await db.transaction((txn) async {
       await txn.rawUpdate(
-        'UPDATE  SET entity_id = ? WHERE entity_type = ? AND entity_id = ?',
+        'UPDATE $table SET entity_id = ? WHERE entity_type = ? AND entity_id = ?',
         [newServerId, entityType, oldLocalId],
       );
 
       final rows = await txn.rawQuery(
-        'SELECT id, endpoint FROM  WHERE endpoint LIKE ? OR endpoint LIKE ?',
-        ['%%', '%'],
+        'SELECT id, endpoint FROM $table WHERE endpoint LIKE ? OR endpoint LIKE ?',
+        ['%$oldPathSegment%', '%$oldEndSegment'],
       );
       for (final r in rows) {
         final rowId = r['id'] as int;
@@ -240,7 +324,7 @@ class SyncQueue {
           ep = ep.substring(0, ep.length - oldEndSegment.length) + newEndSegment;
         }
         await txn.rawUpdate(
-          'UPDATE  SET endpoint = ? WHERE id = ?',
+          'UPDATE $table SET endpoint = ? WHERE id = ?',
           [ep, rowId],
         );
       }

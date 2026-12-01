@@ -495,14 +495,14 @@ class FinalProductReportPdfGenerator {
     if (paramName.contains('المغنسيوم')) return '< 150 mg/l';
     if (paramName.contains('البوتاسيوم')) return '1 - 10 mg/l';
     if (paramName.contains('الصوديوم')) return '< 200 mg/l';
-    if (paramName.contains('الفلورايد')) return '0.7 - 1.5 mg/l';
+    if (paramName.contains('الفلورايد')) return '0.0 - 1.5 mg/l';
     if (paramName.contains('الكلورايد')) return '< 250 mg/l';
     if (paramName.contains('الحديد')) return '< 0.3 mg/l';
     if (paramName.contains('النترات')) return '< 50 mg/l';
     if (paramName.contains('الكبريتات')) return '< 250 mg/l';
     if (paramName.contains('البيكربونات')) return '< 250 mg/l';
     if (paramName.contains('الأوزون')) return '0 - 0.45 mg/l';
-    if (paramName.contains('الكلور')) return '0.2 - 0.5 ppm';
+    if (paramName.contains('الكلور')) return '0.0 - 0.5 ppm';
 
     if (paramName.contains('البكتيريا') || paramName.contains('TPC')) return 'خالية تماماً';
     if (paramName.contains('القولونيات')) return 'خالية تماماً';
@@ -713,7 +713,7 @@ class FinalProductReportPdfGenerator {
     }
 
     DateTime? effectiveQmDate = log.qmApprovedAt;
-    String entryDate = DateFormat('yyyy/MM/dd').format(log.createdAt);
+    String entryDate = DynamicReportPdfGenerator.formatArabicDate(log.createdAt);
 
     if (isMicro) {
       sampleTakerName = log.microEnteredBy ?? sampleTakerName;
@@ -722,7 +722,7 @@ class FinalProductReportPdfGenerator {
         qmName = isQmRejected ? (log.rejectedBy ?? 'مدير الجودة') : (log.microQmApprovedBy ?? (isQmDone ? 'حمود يسر' : '________________'));
       }
       effectiveQmDate = log.microQmApprovedAt ?? log.qmApprovedAt;
-      entryDate = log.microEnteredAt != null ? DateFormat('yyyy/MM/dd').format(log.microEnteredAt!) : entryDate;
+      entryDate = log.microEnteredAt != null ? DynamicReportPdfGenerator.formatArabicDate(log.microEnteredAt!) : entryDate;
     }
 
     final qsDate = qsApprovedAt != null

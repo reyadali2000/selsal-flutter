@@ -60,19 +60,26 @@ class HygieneReportsListController extends GetxController {
         ? UserSessionService.to.effectiveBranchFilter
         : null;
 
+    final localReports = await DatabaseHelper.instance.getHygieneReports(branchId: branchId);
+    final unsyncedLocal = localReports.where((r) {
+      final idVal = r['id'];
+      final intId = idVal is int ? idVal : int.tryParse(idVal?.toString() ?? '') ?? 0;
+      return intId < 0;
+    }).toList();
+
     List<Map<String, dynamic>> savedReports = [];
 
     if (Get.isRegistered<HygieneApiService>()) {
       try {
         final apiReports = await HygieneApiService.to.getReports(branchId: branchId);
-        savedReports = apiReports;
+        savedReports = [...unsyncedLocal, ...apiReports];
       } catch (e) {
         if (!silent) debugPrint('API load hygiene reports error: $e');
       }
     }
 
-    if (savedReports.isEmpty && !silent) {
-      savedReports = await DatabaseHelper.instance.getHygieneReports(branchId: branchId);
+    if (savedReports.isEmpty) {
+      savedReports = localReports;
     }
     if (savedReports.isEmpty) return;
 

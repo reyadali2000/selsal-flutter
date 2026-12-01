@@ -7,11 +7,20 @@ import 'raw_water_entry_page.dart';
 import 'raw_material_entry_page.dart';
 
 import '../controllers/dynamic_reports_list_controller.dart';
+import '../services/report_frequency_service.dart';
 import '../services/user_session_service.dart';
 import '../routes/app_routes.dart';
+import '../widgets/report_frequency_filter_bar.dart';
 
-class QualityManagementView extends StatelessWidget {
+class QualityManagementView extends StatefulWidget {
   const QualityManagementView({super.key});
+
+  @override
+  State<QualityManagementView> createState() => _QualityManagementViewState();
+}
+
+class _QualityManagementViewState extends State<QualityManagementView> {
+  ReportFrequency _selectedFrequency = ReportFrequency.all;
 
   @override
   Widget build(BuildContext context) {
@@ -46,13 +55,15 @@ class QualityManagementView extends StatelessWidget {
                   const SizedBox(height: 16),
                   Expanded(
                     child: Obx(() {
+                      ReportFrequencyService.to.frequencies.length;
                       final dynamicReports = controller.reports.where((r) => r.isActive && r.categoryId == 1).toList();
                       final session = UserSessionService.to;
 
-                      final gridItems = <Widget>[];
+                      final allItems = <_QualityEntryItem>[];
 
                       if (session.canFillFinalProduct) {
-                        gridItems.add(_buildGridItem(
+                        allItems.add(_QualityEntryItem(
+                          frequencyKey: ReportFrequencyKeys.finalProduct,
                           title: 'فحص المنتج النهائي',
                           icon: Icons.verified_outlined,
                           color: Colors.orange,
@@ -61,7 +72,8 @@ class QualityManagementView extends StatelessWidget {
                       }
 
                       if (session.canFillRawWater) {
-                        gridItems.add(_buildGridItem(
+                        allItems.add(_QualityEntryItem(
+                          frequencyKey: ReportFrequencyKeys.rawWater,
                           title: 'فحص المياه الخام',
                           icon: Icons.water_drop_outlined,
                           color: Colors.lightBlue,
@@ -70,7 +82,8 @@ class QualityManagementView extends StatelessWidget {
                       }
 
                       if (session.canFillRawMaterial) {
-                        gridItems.add(_buildGridItem(
+                        allItems.add(_QualityEntryItem(
+                          frequencyKey: ReportFrequencyKeys.rawMaterial,
                           title: 'فحص المواد الخام',
                           icon: Icons.inventory_2_outlined,
                           color: const Color(0xFF00695C),
@@ -81,7 +94,8 @@ class QualityManagementView extends StatelessWidget {
                       for (var report in dynamicReports) {
                         if (report.id == null) continue;
                         if (!session.canFillDynamicReport(report.id!, report.categoryId)) continue;
-                        gridItems.add(_buildGridItem(
+                        allItems.add(_QualityEntryItem(
+                          frequencyKey: ReportFrequencyKeys.dynamicReport(report.id!),
                           title: report.name,
                           icon: report.iconData,
                           color: DynamicReportColorHelper.getColor(report),
@@ -90,21 +104,76 @@ class QualityManagementView extends StatelessWidget {
                         ));
                       }
 
-                      if (gridItems.isEmpty) {
+                      if (allItems.isEmpty) {
                         return _buildNoPermissionState();
                       }
 
+                      final visibleItems = allItems
+                          .where(
+                            (item) => ReportFrequencyService.to.matchesFilter(
+                              item.frequencyKey,
+                              _selectedFrequency,
+                            ),
+                          )
+                          .toList();
+
                       final isWide = MediaQuery.of(context).size.width > 700;
 
-                      return GridView(
-                        padding: const EdgeInsets.only(bottom: 100),
-                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: isWide ? 3 : 2,
-                          crossAxisSpacing: 16,
-                          mainAxisSpacing: 16,
-                          mainAxisExtent: 160,
-                        ),
-                        children: gridItems,
+                      return Column(
+                        children: [
+                          ReportFrequencyFilterBar(
+                            selectedFrequency: _selectedFrequency,
+                            onChanged: (freq) =>
+                                setState(() => _selectedFrequency = freq),
+                            allItemKeys:
+                                allItems.map((e) => e.frequencyKey).toList(),
+                            manageableItems: allItems
+                                .map(
+                                  (e) => ReportFrequencyTargetItem(
+                                    key: e.frequencyKey,
+                                    title: e.title,
+                                    icon: e.icon,
+                                    color: e.color,
+                                  ),
+                                )
+                                .toList(),
+                            padding: const EdgeInsets.only(bottom: 12),
+                          ),
+                          Expanded(
+                            child: visibleItems.isEmpty
+                                ? Center(
+                                    child: Text(
+                                      'لا توجد تقارير في تصنيف "${_selectedFrequency.label}"',
+                                      style: TextStyle(
+                                        fontFamily: 'Tajawal',
+                                        fontSize: 14,
+                                        color: Colors.grey.shade600,
+                                      ),
+                                    ),
+                                  )
+                                : GridView(
+                                    padding: const EdgeInsets.only(bottom: 100),
+                                    gridDelegate:
+                                        SliverGridDelegateWithFixedCrossAxisCount(
+                                      crossAxisCount: isWide ? 3 : 2,
+                                      crossAxisSpacing: 16,
+                                      mainAxisSpacing: 16,
+                                      mainAxisExtent: 160,
+                                    ),
+                                    children: visibleItems
+                                        .map(
+                                          (item) => _buildGridItem(
+                                            frequencyKey: item.frequencyKey,
+                                            title: item.title,
+                                            icon: item.icon,
+                                            color: item.color,
+                                            onTap: item.onTap,
+                                          ),
+                                        )
+                                        .toList(),
+                                  ),
+                          ),
+                        ],
                       );
                     }),
                   ),
@@ -156,6 +225,7 @@ class QualityManagementView extends StatelessWidget {
   }
 
   Widget _buildGridItem({
+    required String frequencyKey,
     required String title,
     required IconData icon,
     required Color color,
@@ -190,6 +260,20 @@ class QualityManagementView extends StatelessWidget {
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: Colors.white.withValues(alpha: 0.1),
+                ),
+              ),
+            ),
+            Positioned(
+              left: 10,
+              top: 10,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.92),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: ReportFrequencyBadge(
+                  reportKey: frequencyKey,
+                  reportTitle: title,
                 ),
               ),
             ),
@@ -237,4 +321,20 @@ class QualityManagementView extends StatelessWidget {
       ),
     );
   }
+}
+
+class _QualityEntryItem {
+  final String frequencyKey;
+  final String title;
+  final IconData icon;
+  final Color color;
+  final VoidCallback onTap;
+
+  const _QualityEntryItem({
+    required this.frequencyKey,
+    required this.title,
+    required this.icon,
+    required this.color,
+    required this.onTap,
+  });
 }

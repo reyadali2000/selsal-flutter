@@ -61,22 +61,30 @@ class RawMaterialReportsController extends GetxController {
 
   Future<void> loadReports({bool silent = false}) async {
     try {
-      if (!silent) isLoading.value = true;
       final branchId = Get.isRegistered<UserSessionService>()
           ? UserSessionService.to.effectiveBranchFilter
           : null;
+      final localList = await DatabaseHelper.instance.getRawMaterialReports(branchId: branchId);
+      final unsyncedLocal = localList.where((r) => (r.id ?? 0) < 0).toList();
+      if (localList.isNotEmpty) {
+        reports.value = localList;
+        applyFilters();
+        if (!silent) isLoading.value = false;
+      } else if (!silent) {
+        isLoading.value = true;
+      }
+
       if (Get.isRegistered<RawMaterialsApiService>()) {
         try {
           final rawList = await RawMaterialsApiService.to.getReports(branchId: branchId);
-          final list = rawList.map((m) => RawMaterialReport.fromMap(m)).toList();
-          reports.value = list;
+          final serverList = rawList.map((m) => RawMaterialReport.fromMap(m)).toList();
+          reports.value = [...unsyncedLocal, ...serverList];
         } catch (e) {
           debugPrint('API load raw material reports error: $e');
         }
       }
       if (reports.isEmpty) {
-        final list = await DatabaseHelper.instance.getRawMaterialReports(branchId: branchId);
-        reports.value = list;
+        reports.value = localList;
       }
       applyFilters();
     } catch (e) {

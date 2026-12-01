@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -16,10 +17,17 @@ class ApiClient extends GetxService {
 
   late String _baseUrl;
   String? _token;
+  final http.Client _httpClient = http.Client();
 
   String get baseUrl => _baseUrl;
   String? get token => _token;
   bool get isAuthenticated => _token != null && _token!.isNotEmpty;
+
+  @override
+  void onClose() {
+    _httpClient.close();
+    super.onClose();
+  }
 
   @override
   Future<void> onInit() async {
@@ -99,12 +107,12 @@ class ApiClient extends GetxService {
         uri = uri.replace(queryParameters: stringParams);
       }
 
-      final response = await http.get(uri, headers: _buildHeaders()).timeout(const Duration(seconds: 15));
+      final response = await _httpClient.get(uri, headers: _buildHeaders()).timeout(const Duration(seconds: 5));
       return _processResponse(response);
     } on SocketException {
       return ApiResponse.error('تعذر الاتصال بخادم الـ API. تأكد من تشغيل السيرفر أو صحة الرابط.', isNetworkError: true);
     } on TimeoutException {
-      return ApiResponse.error('انتهت مهلة الاتصال بالخادم. تحقق من اتصال الشبكة.', isNetworkError: true);
+      return ApiResponse.error('انتهت مهلة الاتصال بالخادم. تحقق من اتصال الشبكة.', isNetworkError: true, isTimeout: true);
     } on http.ClientException catch (e) {
       return ApiResponse.error('خطأ في الاتصال بالشبكة: ${e.message}');
     } catch (e) {
@@ -116,13 +124,17 @@ class ApiClient extends GetxService {
   Future<ApiResponse> post(String endpoint, {dynamic body}) async {
     try {
       final uri = Uri.parse('$_baseUrl$endpoint');
+      final headers = _buildHeaders();
+      if (body is Map && body['client_uuid'] != null) {
+        headers['X-Idempotency-Key'] = body['client_uuid'].toString();
+      }
       final jsonBody = body != null ? jsonEncode(body) : null;
-      final response = await http.post(uri, headers: _buildHeaders(), body: jsonBody).timeout(const Duration(seconds: 20));
+      final response = await _httpClient.post(uri, headers: headers, body: jsonBody).timeout(const Duration(seconds: 20));
       return _processResponse(response);
     } on SocketException {
       return ApiResponse.error('تعذر الاتصال بخادم الـ API. تأكد من تشغيل السيرفر.', isNetworkError: true);
     } on TimeoutException {
-      return ApiResponse.error('انتهت مهلة الاتصال بالخادم. تحقق من اتصال الشبكة.', isNetworkError: true);
+      return ApiResponse.error('انتهت مهلة الاتصال بالخادم. تحقق من اتصال الشبكة.', isNetworkError: true, isTimeout: true);
     } catch (e) {
       return ApiResponse.error('حدث خطأ أثناء إرسال البيانات: $e');
     }
@@ -140,12 +152,12 @@ class ApiClient extends GetxService {
             )
           : baseUri;
       final jsonBody = body != null ? jsonEncode(body) : null;
-      final response = await http.put(uri, headers: _buildHeaders(), body: jsonBody).timeout(const Duration(seconds: 20));
+      final response = await _httpClient.put(uri, headers: _buildHeaders(), body: jsonBody).timeout(const Duration(seconds: 20));
       return _processResponse(response);
     } on SocketException {
       return ApiResponse.error('تعذر الاتصال بخادم الـ API.', isNetworkError: true);
     } on TimeoutException {
-      return ApiResponse.error('انتهت مهلة الاتصال بالخادم. تحقق من اتصال الشبكة.', isNetworkError: true);
+      return ApiResponse.error('انتهت مهلة الاتصال بالخادم. تحقق من اتصال الشبكة.', isNetworkError: true, isTimeout: true);
     } catch (e) {
       return ApiResponse.error('حدث خطأ أثناء التحديث: $e');
     }
@@ -155,12 +167,12 @@ class ApiClient extends GetxService {
   Future<ApiResponse> delete(String endpoint) async {
     try {
       final uri = Uri.parse('$_baseUrl$endpoint');
-      final response = await http.delete(uri, headers: _buildHeaders()).timeout(const Duration(seconds: 15));
+      final response = await _httpClient.delete(uri, headers: _buildHeaders()).timeout(const Duration(seconds: 15));
       return _processResponse(response);
     } on SocketException {
       return ApiResponse.error('تعذر الاتصال بخادم الـ API.', isNetworkError: true);
     } on TimeoutException {
-      return ApiResponse.error('انتهت مهلة الاتصال بالخادم. تحقق من اتصال الشبكة.', isNetworkError: true);
+      return ApiResponse.error('انتهت مهلة الاتصال بالخادم. تحقق من اتصال الشبكة.', isNetworkError: true, isTimeout: true);
     } catch (e) {
       return ApiResponse.error('حدث خطأ أثناء الحذف: $e');
     }
@@ -187,6 +199,12 @@ class ApiClient extends GetxService {
   /// وتُرجع استجابة ناجحة مع رفع [ApiResponse.wasQueuedOffline] = true،
   /// كي تتابع الواجهة عملها بدل إظهار خطأ — وستُعاد العملية تلقائياً
   /// عند عودة الاتصال.
+  String _generateClientUuid() {
+    final ts = DateTime.now().microsecondsSinceEpoch.toRadixString(16);
+    final rand = Random.secure().nextInt(0x7FFFFFFF).toRadixString(16);
+    return '$ts-$rand';
+  }
+
   Future<ApiResponse> writeQueued(
     String method,
     String endpoint, {
@@ -194,7 +212,17 @@ class ApiClient extends GetxService {
     String? entityType,
     int? entityId,
   }) async {
-    final ApiResponse response = await replay(method, endpoint, body: body);
+    dynamic effectiveBody = body;
+    if (method.toUpperCase() == 'POST' && body is Map) {
+      final mapCopy = Map<String, dynamic>.from(body);
+      final existingUuid = mapCopy['client_uuid']?.toString().trim() ?? '';
+      if (existingUuid.isEmpty) {
+        mapCopy['client_uuid'] = _generateClientUuid();
+      }
+      effectiveBody = mapCopy;
+    }
+
+    final ApiResponse response = await replay(method, endpoint, body: effectiveBody);
 
     if (response.isSuccess) return response;
 
@@ -203,7 +231,7 @@ class ApiClient extends GetxService {
       await SyncQueue.instance.enqueue(
         method: method,
         endpoint: endpoint,
-        body: body,
+        body: effectiveBody,
         entityType: entityType,
         entityId: entityId,
       );
@@ -265,6 +293,9 @@ class ApiResponse {
   /// هل فشل الطلب بسبب انقطاع/انتهاء مهلة الشبكة (قابل لإعادة الإرسال)؟
   final bool isNetworkError;
 
+  /// هل كان الخطأ بسبب انتهاء مهلة الانتظار (Timeout) بعد إرسال الطلب؟
+  final bool isTimeout;
+
   /// هل تم تخزين العملية في طابور المزامنة بدل تنفيذها فوراً؟
   final bool wasQueuedOffline;
 
@@ -275,15 +306,22 @@ class ApiResponse {
     this.data,
     this.rawJson,
     this.isNetworkError = false,
+    this.isTimeout = false,
     this.wasQueuedOffline = false,
   });
 
-  factory ApiResponse.error(String message, {int statusCode = 500, bool isNetworkError = false}) {
+  factory ApiResponse.error(
+    String message, {
+    int statusCode = 500,
+    bool isNetworkError = false,
+    bool isTimeout = false,
+  }) {
     return ApiResponse(
       statusCode: statusCode,
       isSuccess: false,
       message: message,
       isNetworkError: isNetworkError,
+      isTimeout: isTimeout,
     );
   }
 }
