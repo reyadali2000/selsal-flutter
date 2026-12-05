@@ -18,10 +18,9 @@ class FinalProductController extends GetxController {
   var selectedProductObj = Rx<Product?>(null);
 
   // 1. Basic / Batch Info Controllers
-  static const String fixedProductName = 'مصنع سلسال للمياة المعبأة (وادي العين)';
-  final productNameController = TextEditingController(
-    text: fixedProductName,
-  );
+  static const String fixedProductName =
+      'مصنع سلسال للمياة المعبأة (وادي العين)';
+  final productNameController = TextEditingController(text: fixedProductName);
   final bottleSizeController = TextEditingController(text: '330 مل');
   var selectedBottleSize = '330 مل'.obs;
   var selectedBottleSizes = <String>[].obs;
@@ -113,14 +112,20 @@ class FinalProductController extends GetxController {
             ? UserSessionService.to.effectiveBranchFilter
             : null;
     final dbHelper = DatabaseHelper.instance;
+    final bool isOnline =
+        !Get.isRegistered<SyncManager>() || SyncManager.to.isOnline.value;
 
-    // 1) جلب السجلات المحلية أولاً (للعرض الفوري وللاحتفاظ بالتقارير الأوفلاين id < 0)
+    // 1) في وضع عدم الاتصال: عرض السجلات غير المزامَنة فقط (id < 0) وإخفاء التقارير السابقة
     final localLogs = await dbHelper.getWaterQualityLogsByCategory(
       'Final Product',
       branchId: branchId,
     );
-    final unsyncedLocal =
-        localLogs.where((l) => (l.id ?? 0) < 0).toList();
+    final unsyncedLocal = localLogs.where((l) => (l.id ?? 0) < 0).toList();
+    if (!isOnline) {
+      reportsList.value = unsyncedLocal;
+      if (!silent) isLoading.value = false;
+      return;
+    }
     if (localLogs.isNotEmpty) {
       reportsList.value = localLogs;
       if (!silent) isLoading.value = false;
@@ -181,7 +186,9 @@ class FinalProductController extends GetxController {
           MasterDataApiService.to.getShifts(branchId: userBranchId),
           MasterDataApiService.to.getProducts(branchId: userBranchId),
           MasterDataApiService.to.getTestParameters(),
-          MasterDataApiService.to.getQualityStandards(waterType: 'Final Product'),
+          MasterDataApiService.to.getQualityStandards(
+            waterType: 'Final Product',
+          ),
         ]);
         if (isClosed) return;
 
@@ -210,10 +217,7 @@ class FinalProductController extends GetxController {
               apiStandards.map((e) => QualityStandard.fromMap(e)).toList();
           allStandards = mappedStandards;
           dbHelper
-              .syncQualityStandards(
-                mappedStandards,
-                waterType: 'Final Product',
-              )
+              .syncQualityStandards(mappedStandards, waterType: 'Final Product')
               .catchError((_) {});
         }
       } catch (e) {
@@ -598,81 +602,31 @@ class FinalProductController extends GetxController {
 
     isSaving.value = true;
     try {
-      WaterQualityLog effectiveLog = log;
-      List<WaterQualityResult> effectiveResults = results;
-
-      final int? previousLocalId = currentLogId;
-      int? apiSavedId;
-      // المزامنة مع الـ API أولاً (المصدر الأساسي للبيانات)، ثم الحفظ في الكاش المحلي
-      if (Get.isRegistered<WaterQualityApiService>()) {
-        try {
-          apiSavedId = await WaterQualityApiService.to.saveLog(
-            log.toMap(),
-            results.map((r) => r.toMap()).toList(),
-          );
-          if (apiSavedId != null && apiSavedId != 0) {
-            if (previousLocalId != null && previousLocalId != apiSavedId) {
-              await DatabaseHelper.instance.deleteWaterQualityReport(
-                previousLocalId,
-              );
-            }
-            currentLogId = apiSavedId;
-            effectiveLog = log.copyWith(id: apiSavedId);
-            effectiveResults =
-                results
-                    .map(
-                      (r) => WaterQualityResult(
-                        id: r.id,
-                        logId: apiSavedId!,
-                        parameterId: r.parameterId,
-                        numericResult: r.numericResult,
-                        textResult: r.textResult,
-                        isCompliant: r.isCompliant,
-                        notes: r.notes,
-                      ),
-                    )
-                    .toList();
-          }
-        } catch (e) {
-          debugPrint('API saveLog final product error: $e');
-        }
-      }
-
-      // إذا رفض السيرفر الطلب صراحةً (apiSavedId == null مع وجود خدمة API وعدم كونه مسودة محلية)
-      // نحفظ نسخة مسودة محلية ونُبقي النموذج مفتوحاً لحماية بيانات المدخل من الضياع
-      if (Get.isRegistered<WaterQualityApiService>() &&
-          apiSavedId == null &&
-          !isDraft) {
-        final draftFallback = effectiveLog.copyWith(approvalStatus: 'Draft');
-        final localDraftId = await DatabaseHelper.instance.saveWaterQualityReport(
-          draftFallback,
-          effectiveResults,
-        );
-        currentLogId = localDraftId;
-        await loadReports();
-        Get.snackbar(
-          'تعذر الرفع إلى السيرفر',
-          'رفض الخادم حفظ التقرير — تم حفظ بياناتك كمسودة محلية ولم يتم تفريغ النموذج حتى لا تضيع مدخلاتك.',
-          backgroundColor: Colors.orange.shade800,
-          colorText: Colors.white,
-          snackPosition: SnackPosition.TOP,
-          duration: const Duration(seconds: 5),
-        );
-        return;
-      }
-
-      // حفظ نسخة الكاش المحلي متطابقة مع معرّف السيرفر (أو المعرف السالب الأوفلاين)
+      // 1) الحفظ في SQLite أولاً لضمان سرعة الاستجابة وعدم ضياع البيانات
       final localSavedId = await DatabaseHelper.instance.saveWaterQualityReport(
-        effectiveLog,
-        effectiveResults,
+        log,
+        results,
       );
-      currentLogId ??= localSavedId;
+      currentLogId = localSavedId;
+      final effectiveLog = log.copyWith(id: localSavedId);
+
+      // 2) جدولة المزامنة الفورية في الخلفية عبر SyncQueue (localFirst)
+      if (Get.isRegistered<WaterQualityApiService>()) {
+        await WaterQualityApiService.to.saveLog(
+          effectiveLog.toMap(),
+          results.map((r) => r.toMap()).toList(),
+          localFirst: true,
+        );
+      }
+
       await loadReports();
 
       final bool isQueuedOffline = (currentLogId ?? 0) < 0;
 
       // Trigger notification if submitted for approval online
-      if (!isDraft && !isQueuedOffline && Get.isRegistered<NotificationService>()) {
+      if (!isDraft &&
+          !isQueuedOffline &&
+          Get.isRegistered<NotificationService>()) {
         final creatorName = sampleTakerController.text.trim();
         NotificationService.to.sendNotification(
           title: 'تقرير فحص منتج نهائي جديد',
@@ -693,7 +647,10 @@ class FinalProductController extends GetxController {
                 : (hasPendingMicro
                     ? 'تم رفع التقرير وهو بانتظار اعتماد مشرف الجودة. ملاحظة: الفحوصات الميكروبيولوجية تُكمل لاحقاً وستتطلب جولة اعتماد ثانية.'
                     : 'تم رفع تقرير فحص المنتج النهائي بنجاح وهو بانتظار اعتماد مشرف الجودة')),
-        backgroundColor: (isDraft || isQueuedOffline) ? Colors.blue.shade700 : Colors.green.shade600,
+        backgroundColor:
+            (isDraft || isQueuedOffline)
+                ? Colors.blue.shade700
+                : Colors.green.shade600,
         colorText: Colors.white,
         snackPosition: SnackPosition.BOTTOM,
         margin: const EdgeInsets.all(16),
@@ -735,15 +692,17 @@ class FinalProductController extends GetxController {
     batchNumberController.text = log.batchNumber ?? '';
     notesController.text = log.generalNotes ?? '';
     sampleTakerController.text = log.sampleTaker ?? 'صلاح الجابري';
-    productNameController.text = (log.productName?.isNotEmpty == true)
-        ? log.productName!
-        : fixedProductName;
+    productNameController.text =
+        (log.productName?.isNotEmpty == true)
+            ? log.productName!
+            : fixedProductName;
     final rawBottle = (log.bottleSize ?? '').trim();
-    final parsedBottles = rawBottle
-        .split(RegExp(r'[،,]'))
-        .map((e) => e.trim())
-        .where((e) => e.isNotEmpty)
-        .toList();
+    final parsedBottles =
+        rawBottle
+            .split(RegExp(r'[،,]'))
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .toList();
     selectedBottleSizes.assignAll(parsedBottles);
     selectedBottleSize.value = selectedBottleSizes.join('، ');
     bottleSizeController.text = selectedBottleSize.value;

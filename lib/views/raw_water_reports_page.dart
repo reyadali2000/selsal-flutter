@@ -7,6 +7,7 @@ import '../services/user_session_service.dart';
 import '../widgets/ds/ds.dart';
 import '../widgets/branch_filter_selector.dart';
 import '../widgets/notification_bell.dart';
+import '../widgets/offline_entry_only_banner.dart';
 import 'raw_water_report_display_view.dart';
 
 class RawWaterReportsPage extends StatefulWidget {
@@ -94,6 +95,7 @@ class _RawWaterReportsPageState extends State<RawWaterReportsPage> {
                 ),
               ),
             ),
+            const OfflineEntryOnlyBanner(),
             Expanded(
               child: Obx(() {
                 if (controller.isLoading.value) {

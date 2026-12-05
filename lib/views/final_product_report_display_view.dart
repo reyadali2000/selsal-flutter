@@ -31,7 +31,7 @@ class FinalProductReportDisplayView extends StatelessWidget {
       title: 'تقرير فحص المنتج النهائي',
       actions: [
         const NotificationBell(),
-        if (UserSessionService.to.canExportPdf)
+        if (UserSessionService.to.canPrintFinalProduct)
           IconButton(
             icon: const Icon(Icons.print_outlined),
             tooltip: 'طباعة / تصدير PDF',
@@ -376,7 +376,7 @@ class FinalProductReportDisplayView extends StatelessWidget {
                   ),
                 ],
               ),
-              if (UserSessionService.to.canExportPdf)
+              if (UserSessionService.to.canPrintFinalProduct)
                 ElevatedButton.icon(
                   onPressed: controller.printReport,
                   icon: const Icon(Icons.print, size: 18),

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../api/api_client.dart';
+import '../api/dynamic_reports_api_service.dart';
 import '../dashboard_sync_service.dart';
 import '../database_helper.dart';
 import '../notification_service.dart';
@@ -113,6 +114,9 @@ class SyncManager extends GetxService {
     _connectivityDebounceTimer = Timer(const Duration(milliseconds: 1500), () async {
       await flushOutbox();
       await refreshAll();
+      if (Get.isRegistered<DynamicReportsApiService>()) {
+        await DynamicReportsApiService.to.prefetchAllTemplates(force: true);
+      }
     });
   }
 
@@ -146,11 +150,15 @@ class SyncManager extends GetxService {
     _refreshInProgress = true;
     isSyncing.value = true;
     try {
-      await Future.wait(
-        _refreshers.values.map((fn) => fn().catchError((Object e) {
+      await Future.wait([
+        ..._refreshers.values.map((fn) => fn().catchError((Object e) {
               debugPrint('SyncManager: خطأ أثناء التحديث الدوري: $e');
             })),
-      );
+        if (Get.isRegistered<DynamicReportsApiService>())
+          DynamicReportsApiService.to.prefetchAllTemplates().catchError((Object e) {
+            debugPrint('SyncManager: خطأ أثناء مزامنة القوالب: $e');
+          }),
+      ]);
       lastSyncAt.value = DateTime.now();
       await _persistLastSyncAt();
     } finally {
@@ -284,6 +292,27 @@ class SyncManager extends GetxService {
                   oldLocalId: entityId,
                   newServerId: newServerId,
                 );
+                if (Get.isRegistered<NotificationService>() && body is Map) {
+                  final logMap = body['log'] is Map ? Map<String, dynamic>.from(body['log']) : const <String, dynamic>{};
+                  final status = logMap['approval_status']?.toString() ?? 'Pending_QS';
+                  if (status != 'Draft' && status != 'Approved') {
+                    final category = logMap['report_category']?.toString() ?? 'Water Quality';
+                    final batch = logMap['batch_number']?.toString() ?? '';
+                    final branchId = logMap['branch_id'] as int?;
+                    try {
+                      await NotificationService.to.sendNotification(
+                        title: category == 'Final Product'
+                            ? 'تقرير فحص منتج نهائي جديد'
+                            : 'تقرير فحص مياه خام بانتظار الاعتماد',
+                        body: 'تمت مزامنة تقرير ($batch) رقم (#$newServerId) وهو بانتظار اعتماد مشرف الجودة.',
+                        reportId: newServerId,
+                        reportCategory: category,
+                        targetRole: 'QualitySupervisor',
+                        branchId: branchId,
+                      );
+                    } catch (_) {}
+                  }
+                }
               } else if (entityType == 'hygiene_report') {
                 await DatabaseHelper.instance.updateHygieneReportId(
                   oldLocalId: entityId,
@@ -294,6 +323,22 @@ class SyncManager extends GetxService {
                   oldLocalId: entityId,
                   newServerId: newServerId,
                 );
+                if (Get.isRegistered<NotificationService>() && body is Map) {
+                  final status = body['approvalStatus']?.toString() ?? body['approval_status']?.toString() ?? 'Pending_QS';
+                  if (status != 'Draft' && status != 'Approved') {
+                    final branchId = body['branchId'] as int? ?? body['branch_id'] as int?;
+                    try {
+                      await NotificationService.to.sendNotification(
+                        title: 'تقرير نظافة شخصية جديد',
+                        body: 'تمت مزامنة تقرير النظافة الشخصية رقم (#$newServerId) وهو بانتظار اعتماد مشرف الجودة.',
+                        reportId: newServerId,
+                        reportCategory: 'Hygiene',
+                        targetRole: 'QualitySupervisor',
+                        branchId: branchId,
+                      );
+                    } catch (_) {}
+                  }
+                }
               } else if (entityType == 'raw_materials_report' || entityType == 'raw_material_report') {
                 await DatabaseHelper.instance.updateRawMaterialReportId(
                   oldLocalId: entityId,
@@ -304,6 +349,24 @@ class SyncManager extends GetxService {
                   oldLocalId: entityId,
                   newServerId: newServerId,
                 );
+                if (Get.isRegistered<NotificationService>() && body is Map) {
+                  final repMap = body['report'] is Map ? Map<String, dynamic>.from(body['report']) : const <String, dynamic>{};
+                  final status = repMap['approval_status']?.toString() ?? 'Pending_QS';
+                  if (status != 'Draft' && status != 'Approved') {
+                    final batch = repMap['batch_number']?.toString() ?? '';
+                    final branchId = repMap['branch_id'] as int?;
+                    try {
+                      await NotificationService.to.sendNotification(
+                        title: 'تقرير فحص مادة خام جديد',
+                        body: 'تمت مزامنة تقرير فحص مادة خام ($batch) رقم (#$newServerId) وهو بانتظار اعتماد مشرف الجودة.',
+                        reportId: newServerId,
+                        reportCategory: 'Raw Material',
+                        targetRole: 'QualitySupervisor',
+                        branchId: branchId,
+                      );
+                    } catch (_) {}
+                  }
+                }
               }
             }
           }
@@ -319,10 +382,12 @@ class SyncManager extends GetxService {
 
       if (anySucceeded) {
         await DashboardSyncService.instance.syncAllDashboardData(force: true);
+        Future.microtask(() => refreshAll());
       }
 
-      // تنظيف دوري لمنع تضخّم الجدول
+      // تنظيف دوري لمنع تضخّم الجدول ومساحة السجلات المزامَنة
       await SyncQueue.instance.purgeOldEntries();
+      await DatabaseHelper.instance.purgeSyncedLocalRecords();
     } catch (e) {
       debugPrint('SyncManager: خطأ أثناء طرد طابور المزامنة: $e');
     } finally {

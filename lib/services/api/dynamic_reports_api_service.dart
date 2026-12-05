@@ -1,5 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'api_client.dart';
+import '../database_helper.dart';
+import '../user_session_service.dart';
 import '../../models/dynamic_report_models.dart';
 
 /// خدمة النماذج والتقارير الديناميكية عبر API (Dynamic Reports API Service)
@@ -102,27 +106,60 @@ class DynamicReportsApiService extends GetxService {
   }
   static DynamicReportsApiService get to => Get.find<DynamicReportsApiService>();
 
-  final ApiClient _client = ApiClient.to;
+  static const String _templatesLastSyncKey = 'dr_templates_last_sync_at';
 
-  /// جلب تصنيفات النماذج
+  final ApiClient _client = ApiClient.to;
+  final RxBool isPrefetching = false.obs;
+  final RxInt prefetchCompleted = 0.obs;
+  final RxInt prefetchTotal = 0.obs;
+
+  /// جلب تصنيفات النماذج (مع التخزين المحلي والرجوع للكاش عند انقطاع الاتصال)
   Future<List<DynamicReportCategory>> getCategories() async {
     final response = await _client.get('/DynamicReports/categories');
     if (response.isSuccess && response.data is List) {
-      return (response.data as List).map((e) => DynamicReportCategory.fromMap(Map<String, dynamic>.from(e))).toList();
+      final list = (response.data as List)
+          .map((e) => DynamicReportCategory.fromMap(Map<String, dynamic>.from(e)))
+          .toList();
+      try {
+        await DatabaseHelper.instance.cacheDynamicCategories(list);
+      } catch (e) {
+        debugPrint('cacheDynamicCategories error: $e');
+      }
+      return list;
     }
-    return [];
+    try {
+      return await DatabaseHelper.instance.getCachedDynamicCategories();
+    } catch (_) {
+      return [];
+    }
   }
 
-  /// جلب قوالب النماذج
+  /// جلب قوالب النماذج (مع التخزين المحلي والرجوع للكاش عند انقطاع الاتصال)
   Future<List<DynamicReport>> getTemplates({int? categoryId}) async {
     final response = await _client.get('/DynamicReports/templates', queryParams: {'categoryId': categoryId});
     if (response.isSuccess && response.data is List) {
-      return (response.data as List).map((e) => DynamicReport.fromMap(Map<String, dynamic>.from(e))).toList();
+      final list = (response.data as List)
+          .map((e) => DynamicReport.fromMap(Map<String, dynamic>.from(e)))
+          .toList();
+      try {
+        await DatabaseHelper.instance.cacheDynamicTemplatesSummary(list);
+        if (categoryId == null) {
+          final activeIds = list.map((r) => r.id).whereType<int>().toSet();
+          await DatabaseHelper.instance.pruneRemovedCachedTemplates(activeIds);
+        }
+      } catch (e) {
+        debugPrint('cacheDynamicTemplatesSummary error: $e');
+      }
+      return list;
     }
-    return [];
+    try {
+      return await DatabaseHelper.instance.getCachedDynamicTemplates(categoryId: categoryId);
+    } catch (_) {
+      return [];
+    }
   }
 
-  /// جلب تفاصيل القالب مع الأقسام والحقول والإصدارات
+  /// جلب تفاصيل القالب مع الأقسام والحقول (مع التخزين المحلي والرجوع للكاش عند انقطاع الاتصال)
   Future<DynamicReport?> getTemplateDetails(int id) async {
     final response = await _client.get('/DynamicReports/templates/$id');
     if (response.isSuccess && response.data is Map) {
@@ -141,16 +178,118 @@ class DynamicReportsApiService extends GetxService {
         section.fields = fields.where((f) => f.sectionId == section.id).toList();
       }
       report.sections = sections;
+
+      try {
+        await DatabaseHelper.instance.cacheDynamicTemplateDetails(report);
+      } catch (e) {
+        debugPrint('cacheDynamicTemplateDetails error: $e');
+      }
       return report;
     }
-    return null;
+    try {
+      return await DatabaseHelper.instance.getCachedDynamicTemplateDetails(id);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// استيراد وحفظ جميع قوالب التقارير الديناميكية وتفاصيلها للعمل في وضع عدم الاتصال
+  Future<void> prefetchAllTemplates({bool force = false}) async {
+    if (isPrefetching.value) return;
+
+    if (!force) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final lastRaw = prefs.getString(_templatesLastSyncKey);
+        if (lastRaw != null) {
+          final lastSync = DateTime.tryParse(lastRaw);
+          if (lastSync != null && DateTime.now().difference(lastSync) < const Duration(minutes: 2)) {
+            final cached = await DatabaseHelper.instance.getCachedDynamicTemplates();
+            if (cached.isNotEmpty) return;
+          }
+        }
+      } catch (_) {}
+    }
+
+    isPrefetching.value = true;
+    prefetchCompleted.value = 0;
+    prefetchTotal.value = 0;
+
+    try {
+      // قراءة خريطة النسخ المحفوظة محلياً قبل تحديث الملخصات للمقارنة التفاضلية
+      final cachedSyncMap = await DatabaseHelper.instance.getCachedDynamicTemplateDetailsSyncMap();
+
+      await getCategories();
+      final templates = await getTemplates();
+
+      final hasSession = Get.isRegistered<UserSessionService>() &&
+          UserSessionService.to.currentUser.value != null;
+
+      bool needsDetailFetch(DynamicReport r) {
+        final id = r.id!;
+        if (!cachedSyncMap.containsKey(id)) return true;
+        final cachedUpdatedAt = cachedSyncMap[id];
+        final serverUpdatedAt = r.updatedAt;
+        if (serverUpdatedAt != null && cachedUpdatedAt != null) {
+          return serverUpdatedAt.isAfter(cachedUpdatedAt);
+        }
+        if (serverUpdatedAt != null && cachedUpdatedAt == null) {
+          return true;
+        }
+        // إذا لم يُرجع السيرفر updated_at وكان القالب محفوظاً بالفعل، نكتفي بالنسخة المحلية
+        return false;
+      }
+
+      final targets = templates.where((r) {
+        if (r.id == null || !r.isActive) return false;
+        if (hasSession) {
+          final session = UserSessionService.to;
+          if (!session.canViewDynamicReport(r.id!, r.categoryId) &&
+              !session.canFillDynamicReport(r.id!, r.categoryId)) {
+            return false;
+          }
+        }
+        return needsDetailFetch(r);
+      }).toList();
+      prefetchTotal.value = targets.length;
+
+      const int batchSize = 4;
+      int successCount = 0;
+      for (int i = 0; i < targets.length; i += batchSize) {
+        final end = (i + batchSize < targets.length) ? i + batchSize : targets.length;
+        final batch = targets.sublist(i, end);
+        final results = await Future.wait(
+          batch.map((r) => getTemplateDetails(r.id!)),
+        );
+        for (final res in results) {
+          if (res != null) successCount++;
+        }
+        prefetchCompleted.value = end;
+      }
+
+      if (targets.isEmpty || successCount > 0) {
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(_templatesLastSyncKey, DateTime.now().toIso8601String());
+        } catch (_) {}
+      }
+    } catch (e) {
+      debugPrint('prefetchAllTemplates error: $e');
+    } finally {
+      isPrefetching.value = false;
+    }
   }
 
   /// جلب سجلات النماذج المعبأة
-  Future<List<DynamicReportRecord>> getRecords({int? reportId, int? branchId}) async {
+  Future<List<DynamicReportRecord>> getRecords({
+    int? reportId,
+    int? branchId,
+    int limit = 100,
+  }) async {
     final response = await _client.get('/DynamicReports/records', queryParams: {
       'reportId': reportId,
       'branchId': branchId,
+      'limit': limit,
     });
     if (response.isSuccess && response.data is List) {
       return (response.data as List).map((e) => DynamicReportRecord.fromMap(Map<String, dynamic>.from(e))).toList();
@@ -208,23 +347,26 @@ class DynamicReportsApiService extends GetxService {
   }
 
   Future<Map<String, dynamic>?> getRecordDetailsWithValues(int id) async {
+    if (id <= 0) {
+      return await DatabaseHelper.instance.getLocalDynamicReportRecordWithValues(id);
+    }
     final response = await _client.get('/DynamicReports/records/$id');
     if (response.isSuccess && response.data is Map) {
       final map = Map<String, dynamic>.from(response.data);
       final recordMap = map['record'] ?? map['Record'] ?? {};
       final valuesList = map['values'] ?? map['Values'] ?? [];
-      
+
       if (recordMap.isEmpty) return null;
 
       final record = DynamicReportRecord.fromMap(Map<String, dynamic>.from(recordMap));
       final values = (valuesList as List).map((e) => DynamicReportValue.fromMap(Map<String, dynamic>.from(e))).toList();
-      
+
       return {
         'record': record,
         'values': values,
       };
     }
-    return null;
+    return await DatabaseHelper.instance.getLocalDynamicReportRecordWithValues(id);
   }
 
   // --- Template CRUD ---
@@ -275,7 +417,11 @@ class DynamicReportsApiService extends GetxService {
   }
 
   // --- Record CRUD ---
-  Future<int> saveRecord(DynamicReportRecord record, List<DynamicReportValue> values) async {
+  Future<int> saveRecord(
+    DynamicReportRecord record,
+    List<DynamicReportValue> values, {
+    bool localFirst = false,
+  }) async {
     final body = record.toMap();
     // إذا كان المعرف سالباً أو صفراً، فهو معرف محلي أوفلاين مؤقت؛ نزيله من الطلب
     // حتى يتعامل السيرفر معه كإنشاء سجل جديد (INSERT) بدلاً من الكتابة فوق سجل حقيقي
@@ -289,6 +435,7 @@ class DynamicReportsApiService extends GetxService {
       body: body,
       entityType: 'dr_record',
       entityId: record.id,
+      localFirst: localFirst,
     );
     if (!response.isSuccess) {
       throw Exception(response.message);

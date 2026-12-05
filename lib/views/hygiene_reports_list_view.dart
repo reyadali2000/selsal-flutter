@@ -4,6 +4,7 @@ import '../controllers/hygiene_report_controller.dart';
 import '../controllers/hygiene_reports_list_controller.dart';
 import '../widgets/branch_filter_selector.dart';
 import '../widgets/ds/ds.dart';
+import '../widgets/offline_entry_only_banner.dart';
 import 'hygiene_report_display_view.dart';
 
 class HygieneReportsListView extends StatelessWidget {
@@ -25,6 +26,7 @@ class HygieneReportsListView extends StatelessWidget {
       ],
       body: Column(
         children: [
+          const OfflineEntryOnlyBanner(maxWidth: 900),
           _buildFilterBar(),
           _buildSearchBar(context),
           Expanded(child: _buildArchiveBody()),

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart';
@@ -679,6 +680,26 @@ class DatabaseHelper {
           await db.execute('PRAGMA foreign_keys = ON');
         }
       }
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS dr_categories_cache (
+          id INTEGER PRIMARY KEY,
+          sort_order INTEGER DEFAULT 0,
+          payload_json TEXT NOT NULL,
+          updated_at TEXT
+        )
+      ''');
+
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS dr_templates_cache (
+          report_id INTEGER PRIMARY KEY,
+          category_id INTEGER,
+          sort_order INTEGER DEFAULT 0,
+          is_active INTEGER DEFAULT 1,
+          summary_json TEXT NOT NULL,
+          details_json TEXT,
+          updated_at TEXT
+        )
+      ''');
     } catch (_) {}
   }
 
@@ -1362,6 +1383,378 @@ class DatabaseHelper {
       orderBy: 'created_at DESC',
     );
     return rows.map((r) => DynamicReportRecord.fromMap(r)).toList();
+  }
+
+  /// حفظ تصنيفات التقارير الديناميكية في الكاش المحلي
+  Future<void> cacheDynamicCategories(
+    List<DynamicReportCategory> categories,
+  ) async {
+    final db = await database;
+    await _ensureDynamicReportTables(db);
+    final now = DateTime.now().toIso8601String();
+    await db.transaction((txn) async {
+      await txn.delete('dr_categories_cache');
+      for (final cat in categories) {
+        if (cat.id == null) continue;
+        await txn.insert(
+          'dr_categories_cache',
+          {
+            'id': cat.id,
+            'sort_order': cat.sortOrder,
+            'payload_json': jsonEncode(cat.toMap()),
+            'updated_at': now,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+        await txn.rawInsert(
+          '''
+          INSERT INTO dr_categories (id, name, description, icon, sort_order, is_active, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name,
+            description = excluded.description,
+            icon = excluded.icon,
+            sort_order = excluded.sort_order,
+            is_active = excluded.is_active,
+            updated_at = excluded.updated_at
+          ''',
+          [
+            cat.id,
+            cat.name,
+            cat.description,
+            cat.icon,
+            cat.sortOrder,
+            cat.isActive ? 1 : 0,
+            cat.createdAt?.toIso8601String() ?? now,
+            now,
+          ],
+        );
+      }
+    });
+  }
+
+  /// جلب تصنيفات التقارير الديناميكية من الكاش المحلي
+  Future<List<DynamicReportCategory>> getCachedDynamicCategories() async {
+    final db = await database;
+    await _ensureDynamicReportTables(db);
+    final rows = await db.query(
+      'dr_categories_cache',
+      orderBy: 'sort_order ASC, id ASC',
+    );
+    final result = <DynamicReportCategory>[];
+    for (final row in rows) {
+      final raw = row['payload_json']?.toString();
+      if (raw == null || raw.isEmpty) continue;
+      try {
+        final map = jsonDecode(raw) as Map<String, dynamic>;
+        result.add(DynamicReportCategory.fromMap(map));
+      } catch (_) {}
+    }
+    return result;
+  }
+
+  Future<void> _upsertDrReportRow(
+    Transaction txn,
+    DynamicReport report,
+    String now,
+  ) async {
+    if (report.id == null) return;
+    await txn.rawInsert(
+      '''
+      INSERT INTO dr_reports (
+        id, category_id, name, description, icon, icon_name, sort_order, is_active,
+        approval_type, orientation, doc_number, version_number, issue_date,
+        created_at, updated_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        category_id = excluded.category_id,
+        name = excluded.name,
+        description = excluded.description,
+        icon = excluded.icon,
+        icon_name = excluded.icon_name,
+        sort_order = excluded.sort_order,
+        is_active = excluded.is_active,
+        approval_type = excluded.approval_type,
+        orientation = excluded.orientation,
+        doc_number = excluded.doc_number,
+        version_number = excluded.version_number,
+        issue_date = excluded.issue_date,
+        updated_at = excluded.updated_at
+      ''',
+      [
+        report.id,
+        report.categoryId,
+        report.name,
+        report.description,
+        report.icon,
+        report.icon,
+        report.sortOrder,
+        report.isActive ? 1 : 0,
+        report.approvalType,
+        report.orientation,
+        report.docNumber,
+        report.versionNumber,
+        report.issueDate,
+        report.createdAt?.toIso8601String() ?? now,
+        now,
+      ],
+    );
+  }
+
+  /// حفظ ملخص قوالب التقارير الديناميكية مع الحفاظ على details_json المحفوظة مسبقاً
+  Future<void> cacheDynamicTemplatesSummary(List<DynamicReport> reports) async {
+    final db = await database;
+    await _ensureDynamicReportTables(db);
+    final now = DateTime.now().toIso8601String();
+    await db.transaction((txn) async {
+      for (final report in reports) {
+        if (report.id == null) continue;
+        await txn.rawInsert(
+          '''
+          INSERT INTO dr_templates_cache (
+            report_id, category_id, sort_order, is_active, summary_json, updated_at
+          )
+          VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT(report_id) DO UPDATE SET
+            category_id = excluded.category_id,
+            sort_order = excluded.sort_order,
+            is_active = excluded.is_active,
+            summary_json = excluded.summary_json,
+            updated_at = excluded.updated_at
+          ''',
+          [
+            report.id,
+            report.categoryId,
+            report.sortOrder,
+            report.isActive ? 1 : 0,
+            jsonEncode(report.toMap()),
+            now,
+          ],
+        );
+        await _upsertDrReportRow(txn, report, now);
+      }
+    });
+  }
+
+  /// جلب قائمة قوالب التقارير الديناميكية من الكاش المحلي
+  Future<List<DynamicReport>> getCachedDynamicTemplates({
+    int? categoryId,
+  }) async {
+    final db = await database;
+    await _ensureDynamicReportTables(db);
+    final rows = await db.query(
+      'dr_templates_cache',
+      where: categoryId != null ? 'category_id = ?' : null,
+      whereArgs: categoryId != null ? [categoryId] : null,
+      orderBy: 'sort_order ASC, report_id ASC',
+    );
+    final result = <DynamicReport>[];
+    for (final row in rows) {
+      final raw = row['summary_json']?.toString();
+      if (raw == null || raw.isEmpty) continue;
+      try {
+        final map = jsonDecode(raw) as Map<String, dynamic>;
+        result.add(DynamicReport.fromMap(map));
+      } catch (_) {}
+    }
+    return result;
+  }
+
+  /// حفظ التفاصيل الكاملة لقالب التقرير (الأقسام والحقول) في الكاش المحلي
+  Future<void> cacheDynamicTemplateDetails(DynamicReport report) async {
+    if (report.id == null) return;
+    final db = await database;
+    await _ensureDynamicReportTables(db);
+    final now = DateTime.now().toIso8601String();
+    final fullPayload = <String, dynamic>{
+      ...report.toMap(),
+      'sections': (report.sections ?? []).map((s) {
+        return {
+          ...s.toMap(),
+          'fields': (s.fields ?? []).map((f) => f.toMap()).toList(),
+        };
+      }).toList(),
+    };
+    final summaryJson = jsonEncode(report.toMap());
+    final detailsJson = jsonEncode(fullPayload);
+
+    await db.transaction((txn) async {
+      await txn.rawInsert(
+        '''
+        INSERT INTO dr_templates_cache (
+          report_id, category_id, sort_order, is_active, summary_json, details_json, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(report_id) DO UPDATE SET
+          category_id = excluded.category_id,
+          sort_order = excluded.sort_order,
+          is_active = excluded.is_active,
+          summary_json = excluded.summary_json,
+          details_json = excluded.details_json,
+          updated_at = excluded.updated_at
+        ''',
+        [
+          report.id,
+          report.categoryId,
+          report.sortOrder,
+          report.isActive ? 1 : 0,
+          summaryJson,
+          detailsJson,
+          now,
+        ],
+      );
+      await _upsertDrReportRow(txn, report, now);
+    });
+  }
+
+  /// جلب التفاصيل الكاملة لقالب التقرير (مع الأقسام والحقول) من الكاش المحلي
+  Future<DynamicReport?> getCachedDynamicTemplateDetails(int reportId) async {
+    final db = await database;
+    await _ensureDynamicReportTables(db);
+    final rows = await db.query(
+      'dr_templates_cache',
+      where: 'report_id = ?',
+      whereArgs: [reportId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final raw = rows.first['details_json']?.toString();
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final report = DynamicReport.fromMap(decoded);
+      final rawSections = decoded['sections'];
+      if (rawSections is List) {
+        final sections = <DynamicReportSection>[];
+        for (final sItem in rawSections) {
+          if (sItem is! Map) continue;
+          final sMap = Map<String, dynamic>.from(sItem);
+          final section = DynamicReportSection.fromMap(sMap);
+          final rawFields = sMap['fields'];
+          if (rawFields is List) {
+            section.fields = rawFields
+                .whereType<Map>()
+                .map((f) => DynamicReportField.fromMap(Map<String, dynamic>.from(f)))
+                .toList();
+          } else {
+            section.fields = [];
+          }
+          sections.add(section);
+        }
+        report.sections = sections;
+      } else {
+        report.sections = [];
+      }
+      return report;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// إزالة القوالب المحذوفة من السيرفر من جدول الكاش فقط (دون المساس بـ dr_records)
+  Future<void> pruneRemovedCachedTemplates(Set<int> activeServerIds) async {
+    if (activeServerIds.isEmpty) return;
+    final db = await database;
+    await _ensureDynamicReportTables(db);
+    final placeholders = List.filled(activeServerIds.length, '?').join(',');
+    await db.rawDelete(
+      'DELETE FROM dr_templates_cache WHERE report_id NOT IN ($placeholders)',
+      activeServerIds.toList(),
+    );
+  }
+
+  /// جلب سجل ديناميكي وقيمه من قاعدة البيانات المحلية (لدعم المسودات والسجلات الأوفلاين)
+  Future<Map<String, dynamic>?> getLocalDynamicReportRecordWithValues(
+    int recordId,
+  ) async {
+    final db = await database;
+    await _ensureDynamicReportTables(db);
+    final recRows = await db.query(
+      'dr_records',
+      where: 'id = ?',
+      whereArgs: [recordId],
+      limit: 1,
+    );
+    if (recRows.isEmpty) return null;
+    final record = DynamicReportRecord.fromMap(recRows.first);
+    final valRows = await db.query(
+      'dr_values',
+      where: 'record_id = ?',
+      whereArgs: [recordId],
+    );
+    final values = valRows.map((v) => DynamicReportValue.fromMap(v)).toList();
+    return {
+      'record': record,
+      'values': values,
+    };
+  }
+
+  /// تنظيف السجلات المزامَنة (id > 0) من SQLite لمنع تضخم مساحة الجهاز
+  /// مع الإبقاء التام على السجلات الأوفلاين غير المزامَنة (id < 0) وقوالب التقارير.
+  Future<void> purgeSyncedLocalRecords() async {
+    final db = await database;
+    await db.transaction((txn) async {
+      try {
+        await txn.rawDelete(
+          'DELETE FROM dr_values WHERE record_id IN (SELECT id FROM dr_records WHERE id > 0)',
+        );
+        await txn.rawDelete('DELETE FROM dr_records WHERE id > 0');
+      } catch (_) {}
+
+      try {
+        await txn.rawDelete(
+          'DELETE FROM WaterQualityResults WHERE log_id IN (SELECT id FROM WaterQualityLogs WHERE id > 0)',
+        );
+        await txn.rawDelete('DELETE FROM WaterQualityLogs WHERE id > 0');
+      } catch (_) {}
+
+      try {
+        await txn.rawDelete(
+          'DELETE FROM HygieneLogDetails WHERE report_id IN (SELECT id FROM HygieneReports WHERE id > 0)',
+        );
+        await txn.rawDelete('DELETE FROM HygieneReports WHERE id > 0');
+      } catch (_) {}
+
+      try {
+        await txn.rawDelete(
+          'DELETE FROM RawMaterialGeneralResults WHERE report_id IN (SELECT id FROM RawMaterialReports WHERE id > 0)',
+        );
+        await txn.rawDelete(
+          'DELETE FROM RawMaterialAnnexResults WHERE report_id IN (SELECT id FROM RawMaterialReports WHERE id > 0)',
+        );
+        await txn.rawDelete('DELETE FROM RawMaterialReports WHERE id > 0');
+      } catch (_) {}
+    });
+  }
+
+  /// إرجاع خريطة بالقوالب التي تملك details_json محفوظة محلياً مع تاريخ آخر تعديل لها (للمزامنة التفاضلية)
+  Future<Map<int, DateTime?>> getCachedDynamicTemplateDetailsSyncMap() async {
+    final db = await database;
+    await _ensureDynamicReportTables(db);
+    final rows = await db.query(
+      'dr_templates_cache',
+      columns: ['report_id', 'summary_json'],
+      where: "details_json IS NOT NULL AND details_json != ''",
+    );
+    final result = <int, DateTime?>{};
+    for (final row in rows) {
+      final id = row['report_id'];
+      if (id is! int) continue;
+      DateTime? cachedUpdatedAt;
+      final raw = row['summary_json']?.toString();
+      if (raw != null && raw.isNotEmpty) {
+        try {
+          final map = jsonDecode(raw) as Map<String, dynamic>;
+          final updatedRaw = map['updated_at'] ?? map['updatedAt'];
+          if (updatedRaw != null) {
+            cachedUpdatedAt = DateTime.tryParse(updatedRaw.toString());
+          }
+        } catch (_) {}
+      }
+      result[id] = cachedUpdatedAt;
+    }
+    return result;
   }
 
   /// تحديث المعرف المؤقت لتقرير فحص المياه ونتائجه إلى المعرف الجديد من السيرفر
@@ -3719,6 +4112,27 @@ class DatabaseHelper {
         record_id INTEGER NOT NULL,
         field_id INTEGER NOT NULL,
         value TEXT
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS dr_categories_cache (
+        id INTEGER PRIMARY KEY,
+        sort_order INTEGER DEFAULT 0,
+        payload_json TEXT NOT NULL,
+        updated_at TEXT
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS dr_templates_cache (
+        report_id INTEGER PRIMARY KEY,
+        category_id INTEGER,
+        sort_order INTEGER DEFAULT 0,
+        is_active INTEGER DEFAULT 1,
+        summary_json TEXT NOT NULL,
+        details_json TEXT,
+        updated_at TEXT
       )
     ''');
 

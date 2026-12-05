@@ -6,10 +6,16 @@ import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/user_model.dart';
 import '../models/role_model.dart';
+import '../models/production_models.dart';
+import '../models/standards_models.dart';
 import '../constants/app_modules.dart';
 import 'notification_service.dart';
 import 'api/api_client.dart';
 import 'api/auth_api_service.dart';
+import 'api/dynamic_reports_api_service.dart';
+import 'api/master_data_api_service.dart';
+import 'database_helper.dart';
+import '../controllers/dynamic_reports_list_controller.dart';
 import 'roles_database_service.dart';
 import 'user_database_service.dart';
 import 'user_signature_service.dart';
@@ -143,6 +149,50 @@ class UserSessionService extends GetxService {
     if (Get.isRegistered<RealtimeNotificationClient>()) {
       RealtimeNotificationClient.to.refreshConnection();
     }
+    _prefetchDynamicTemplatesInBackground(force: true);
+  }
+
+  void _prefetchDynamicTemplatesInBackground({bool force = false}) {
+    Future.microtask(() async {
+      try {
+        if (Get.isRegistered<DynamicReportsApiService>()) {
+          await DynamicReportsApiService.to.prefetchAllTemplates(force: force);
+          if (Get.isRegistered<DynamicReportsListController>()) {
+            await Get.find<DynamicReportsListController>().loadData();
+          }
+        }
+        if (Get.isRegistered<MasterDataApiService>()) {
+          final db = DatabaseHelper.instance;
+          final masterApi = MasterDataApiService.to;
+          final results = await Future.wait([
+            masterApi.getProducts(),
+            masterApi.getTestParameters(),
+            masterApi.getQualityStandards(waterType: 'Final Product'),
+            masterApi.getQualityStandards(waterType: 'Raw Water'),
+          ]);
+          if (results[0].isNotEmpty) {
+            await db.syncProducts(results[0].map((e) => Product.fromMap(e)).toList());
+          }
+          if (results[1].isNotEmpty) {
+            await db.syncTestParameters(results[1].map((e) => TestParameter.fromMap(e)).toList());
+          }
+          if (results[2].isNotEmpty) {
+            await db.syncQualityStandards(
+              results[2].map((e) => QualityStandard.fromMap(e)).toList(),
+              waterType: 'Final Product',
+            );
+          }
+          if (results[3].isNotEmpty) {
+            await db.syncQualityStandards(
+              results[3].map((e) => QualityStandard.fromMap(e)).toList(),
+              waterType: 'Raw Water',
+            );
+          }
+        }
+      } catch (e) {
+        debugPrint('Background offline prefetch error: $e');
+      }
+    });
   }
 
   /// تسجيل الخروج
@@ -209,6 +259,7 @@ class UserSessionService extends GetxService {
           } catch (e) {
             debugPrint('Error mirroring restored user to local DB: $e');
           }
+          _prefetchDynamicTemplatesInBackground();
           return;
         }
       }

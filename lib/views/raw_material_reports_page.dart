@@ -7,6 +7,7 @@ import '../services/user_session_service.dart';
 import '../widgets/ds/ds.dart';
 import 'raw_material_report_display_view.dart';
 import '../widgets/branch_filter_selector.dart';
+import '../widgets/offline_entry_only_banner.dart';
 import '../services/sync/sync_manager.dart';
 
 class RawMaterialReportsController extends GetxController {
@@ -64,8 +65,16 @@ class RawMaterialReportsController extends GetxController {
       final branchId = Get.isRegistered<UserSessionService>()
           ? UserSessionService.to.effectiveBranchFilter
           : null;
+      final bool isOnline =
+          !Get.isRegistered<SyncManager>() || SyncManager.to.isOnline.value;
       final localList = await DatabaseHelper.instance.getRawMaterialReports(branchId: branchId);
       final unsyncedLocal = localList.where((r) => (r.id ?? 0) < 0).toList();
+      if (!isOnline) {
+        reports.value = unsyncedLocal;
+        applyFilters();
+        if (!silent) isLoading.value = false;
+        return;
+      }
       if (localList.isNotEmpty) {
         reports.value = localList;
         applyFilters();
@@ -199,6 +208,7 @@ class RawMaterialReportsPage extends StatelessWidget {
         ),
         body: Column(
           children: [
+            const OfflineEntryOnlyBanner(),
             // Search & Filter Header
             Center(
               child: ConstrainedBox(

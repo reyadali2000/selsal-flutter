@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import '../models/water_quality_models.dart';
 import '../services/database_helper.dart';
+import '../services/sync/sync_manager.dart';
 import '../services/user_session_service.dart';
 import '../services/api/api.dart';
 
@@ -55,12 +56,18 @@ class ReportsController extends GetxController {
     final branchId = Get.isRegistered<UserSessionService>()
         ? UserSessionService.to.effectiveBranchFilter
         : null;
+    final bool isOnline = !Get.isRegistered<SyncManager>() || SyncManager.to.isOnline.value;
 
-    // 1) العرض الفوري من SQLite المحلي أولاً لتفادي الانتظار عند ضعف الشبكة
+    // 1) في وضع عدم الاتصال: عرض السجلات غير المزامَنة فقط (id < 0) وإخفاء التقارير السابقة
     List<WaterQualityLog> unsyncedLocal = [];
     try {
       final localData = await DatabaseHelper.instance.getAllWaterQualityLogs(branchId: branchId);
       unsyncedLocal = localData.where((l) => (l.id ?? 0) < 0).toList();
+      if (!isOnline) {
+        readings.assignAll(unsyncedLocal);
+        isLoading.value = false;
+        return;
+      }
       if (localData.isNotEmpty) {
         readings.assignAll(localData);
         isLoading.value = false;
@@ -68,7 +75,12 @@ class ReportsController extends GetxController {
         isLoading.value = true;
       }
     } catch (_) {
-      isLoading.value = true;
+      isLoading.value = isOnline;
+    }
+
+    if (!isOnline) {
+      isLoading.value = false;
+      return;
     }
 
     // 2) التحديث من السيرفر في الخلفية مع الحفاظ على السجلات الأوفلاين غير المزامَنة

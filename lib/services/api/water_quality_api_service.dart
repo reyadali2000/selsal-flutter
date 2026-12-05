@@ -13,12 +13,14 @@ class WaterQualityApiService extends GetxService {
     String? category,
     String? fromDate,
     String? toDate,
+    int limit = 100,
   }) async {
     final response = await _client.get('/WaterQuality/logs', queryParams: {
       'branchId': branchId,
       'category': category,
       'fromDate': fromDate,
       'toDate': toDate,
+      'limit': limit,
     });
 
     if (response.isSuccess && response.data is List) {
@@ -37,7 +39,11 @@ class WaterQualityApiService extends GetxService {
   }
 
   /// حفظ أو تحديث تقرير فحص المياه ونتائجه (يدعم العمل أوفلاين والمزامنة التلقائية)
-  Future<int?> saveLog(Map<String, dynamic> log, List<Map<String, dynamic>> results) async {
+  Future<int?> saveLog(
+    Map<String, dynamic> log,
+    List<Map<String, dynamic>> results, {
+    bool localFirst = false,
+  }) async {
     final rawId = log['id'];
     final int localEntityId = (rawId is int && rawId != 0)
         ? rawId
@@ -57,6 +63,7 @@ class WaterQualityApiService extends GetxService {
       body: body,
       entityType: 'water_quality_log',
       entityId: localEntityId,
+      localFirst: localFirst,
     );
 
     if (response.isSuccess) {

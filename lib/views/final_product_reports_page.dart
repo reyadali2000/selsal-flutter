@@ -7,6 +7,7 @@ import '../services/user_session_service.dart';
 import '../widgets/ds/ds.dart';
 import '../widgets/branch_filter_selector.dart';
 import '../widgets/notification_bell.dart';
+import '../widgets/offline_entry_only_banner.dart';
 import 'final_product_entry_page.dart';
 import 'final_product_report_display_view.dart';
 
@@ -95,6 +96,7 @@ class _FinalProductReportsPageState extends State<FinalProductReportsPage> {
                 ),
               ),
             ),
+            const OfflineEntryOnlyBanner(),
             Expanded(
               child: Obx(() {
                 if (controller.isLoading.value) {
@@ -138,7 +140,7 @@ class _FinalProductReportsPageState extends State<FinalProductReportsPage> {
             ),
           ],
         ),
-        floatingActionButton: UserSessionService.to.canCreateWaterReports
+        floatingActionButton: UserSessionService.to.canFillFinalProduct
             ? FloatingActionButton.extended(
                 onPressed: () {
                   controller.startNewReport();

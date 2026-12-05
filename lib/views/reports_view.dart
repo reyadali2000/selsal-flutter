@@ -7,6 +7,7 @@ import '../models/role_model.dart';
 import '../routes/app_routes.dart';
 import '../services/user_session_service.dart';
 import '../services/report_frequency_service.dart';
+import '../services/api/dynamic_reports_api_service.dart';
 import '../widgets/ds/ds.dart';
 import '../widgets/report_frequency_filter_bar.dart';
 import 'final_product_reports_page.dart';
@@ -124,6 +125,7 @@ class _ReportsViewState extends State<ReportsView> {
         child: Column(
           children: [
             _buildHeader(),
+            _buildPrefetchBanner(context),
             Expanded(
               child: CustomScrollView(
                 slivers: [
@@ -142,6 +144,62 @@ class _ReportsViewState extends State<ReportsView> {
         ),
       ),
     );
+  }
+
+  Widget _buildPrefetchBanner(BuildContext context) {
+    if (!Get.isRegistered<DynamicReportsApiService>()) {
+      return const SizedBox.shrink();
+    }
+    final api = DynamicReportsApiService.to;
+    return Obx(() {
+      if (!api.isPrefetching.value || api.prefetchTotal.value <= 0) {
+        return const SizedBox.shrink();
+      }
+      final done = api.prefetchCompleted.value;
+      final total = api.prefetchTotal.value;
+      final progress = (done / total).clamp(0.0, 1.0);
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.cloud_download_outlined,
+                    size: 16,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'جاري تجهيز التقارير للعمل بدون إنترنت ($done / $total)...',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: progress,
+                  minHeight: 4,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    });
   }
 
   Widget _buildCategoriesGrid(BuildContext context) {

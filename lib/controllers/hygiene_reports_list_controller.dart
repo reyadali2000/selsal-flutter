@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 import '../services/database_helper.dart';
+import '../services/sync/sync_manager.dart';
 import '../services/user_session_service.dart';
 import '../services/api/api.dart';
-import '../services/sync/sync_manager.dart';
 
 class HygieneReportSummary {
   final String id;
@@ -59,6 +59,7 @@ class HygieneReportsListController extends GetxController {
     final branchId = Get.isRegistered<UserSessionService>()
         ? UserSessionService.to.effectiveBranchFilter
         : null;
+    final bool isOnline = !Get.isRegistered<SyncManager>() || SyncManager.to.isOnline.value;
 
     final localReports = await DatabaseHelper.instance.getHygieneReports(branchId: branchId);
     final unsyncedLocal = localReports.where((r) {
@@ -69,7 +70,9 @@ class HygieneReportsListController extends GetxController {
 
     List<Map<String, dynamic>> savedReports = [];
 
-    if (Get.isRegistered<HygieneApiService>()) {
+    if (!isOnline) {
+      savedReports = unsyncedLocal;
+    } else if (Get.isRegistered<HygieneApiService>()) {
       try {
         final apiReports = await HygieneApiService.to.getReports(branchId: branchId);
         savedReports = [...unsyncedLocal, ...apiReports];
@@ -78,10 +81,14 @@ class HygieneReportsListController extends GetxController {
       }
     }
 
-    if (savedReports.isEmpty) {
+    if (isOnline && savedReports.isEmpty) {
       savedReports = localReports;
     }
-    if (savedReports.isEmpty) return;
+    if (savedReports.isEmpty) {
+      allReports.clear();
+      applyFilter();
+      return;
+    }
 
     final reports = savedReports.map((report) {
       final dateRaw = (report['created_at'] ?? report['createdAt'] ?? report['date'])?.toString();

@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import '../sync/sync_manager.dart';
 import '../sync/sync_queue.dart';
 
 /// عميل الاتصال المركزي بالـ API (Central REST API Client)
@@ -211,6 +212,7 @@ class ApiClient extends GetxService {
     dynamic body,
     String? entityType,
     int? entityId,
+    bool localFirst = false,
   }) async {
     dynamic effectiveBody = body;
     if (method.toUpperCase() == 'POST' && body is Map) {
@@ -220,6 +222,28 @@ class ApiClient extends GetxService {
         mapCopy['client_uuid'] = _generateClientUuid();
       }
       effectiveBody = mapCopy;
+    }
+
+    if (localFirst) {
+      await SyncQueue.instance.enqueue(
+        method: method,
+        endpoint: endpoint,
+        body: effectiveBody,
+        entityType: entityType,
+        entityId: entityId,
+      );
+      if (Get.isRegistered<SyncManager>()) {
+        SyncManager.to.pendingCount.value = await SyncQueue.instance.pendingCount();
+        if (SyncManager.to.isOnline.value) {
+          Future.microtask(() => SyncManager.to.flushOutbox());
+        }
+      }
+      return ApiResponse(
+        statusCode: 202,
+        isSuccess: true,
+        message: 'تم الحفظ محلياً وجاري المزامنة مع السيرفر',
+        wasQueuedOffline: true,
+      );
     }
 
     final ApiResponse response = await replay(method, endpoint, body: effectiveBody);
@@ -235,6 +259,9 @@ class ApiClient extends GetxService {
         entityType: entityType,
         entityId: entityId,
       );
+      if (Get.isRegistered<SyncManager>()) {
+        SyncManager.to.pendingCount.value = await SyncQueue.instance.pendingCount();
+      }
       return ApiResponse(
         statusCode: response.statusCode,
         isSuccess: true,

@@ -12,7 +12,7 @@ import '../services/sync/sync_manager.dart';
 class RawWaterEntryController extends GetxController {
   var shifts = <Shift>[].obs;
   var selectedShiftObj = Rx<Shift?>(null);
-  
+
   // Basic Info Controllers
   final batchNumberController = TextEditingController();
   final notesController = TextEditingController();
@@ -38,7 +38,7 @@ class RawWaterEntryController extends GetxController {
 
   var formControllers = <int, TextEditingController>{}.obs;
   var formValidations = <int, Rx<bool?>>{}.obs;
-  
+
   var formNoteControllers = <int, TextEditingController>{}.obs;
   var isNoteVisible = <int, RxBool>{}.obs;
 
@@ -102,14 +102,25 @@ class RawWaterEntryController extends GetxController {
 
   Future<void> loadReports({bool silent = false}) async {
     if (isClosed) return;
-    final branchId = Get.isRegistered<UserSessionService>()
-        ? UserSessionService.to.effectiveBranchFilter
-        : null;
+    final branchId =
+        Get.isRegistered<UserSessionService>()
+            ? UserSessionService.to.effectiveBranchFilter
+            : null;
     final dbHelper = DatabaseHelper.instance;
+    final bool isOnline =
+        !Get.isRegistered<SyncManager>() || SyncManager.to.isOnline.value;
 
-    final localLogs = await dbHelper.getWaterQualityLogsByCategory('Raw Water', branchId: branchId);
+    final localLogs = await dbHelper.getWaterQualityLogsByCategory(
+      'Raw Water',
+      branchId: branchId,
+    );
     if (isClosed) return;
     final unsyncedLocal = localLogs.where((l) => (l.id ?? 0) < 0).toList();
+    if (!isOnline) {
+      reportsList.value = unsyncedLocal;
+      if (!silent) isLoading.value = false;
+      return;
+    }
     if (localLogs.isNotEmpty) {
       reportsList.value = localLogs;
       if (!silent) isLoading.value = false;
@@ -124,7 +135,8 @@ class RawWaterEntryController extends GetxController {
           category: 'Raw Water',
         );
         if (isClosed) return;
-        final serverList = apiLogs.map((e) => WaterQualityLog.fromMap(e)).toList();
+        final serverList =
+            apiLogs.map((e) => WaterQualityLog.fromMap(e)).toList();
         reportsList.value = [...unsyncedLocal, ...serverList];
         if (!silent) isLoading.value = false;
         return;
@@ -141,7 +153,10 @@ class RawWaterEntryController extends GetxController {
   Future<void> _loadReferenceData() async {
     if (isClosed) return;
     final dbHelper = DatabaseHelper.instance;
-    final userBranchId = Get.isRegistered<UserSessionService>() ? UserSessionService.to.assignedBranchId : null;
+    final userBranchId =
+        Get.isRegistered<UserSessionService>()
+            ? UserSessionService.to.assignedBranchId
+            : null;
 
     // 1) التحميل الفوري من SQLite المحلي أولاً
     shifts.value = await dbHelper.getShiftsForBranch(userBranchId);
@@ -183,14 +198,18 @@ class RawWaterEntryController extends GetxController {
           }
         }
         if (apiParams.isNotEmpty) {
-          final mappedParams = apiParams.map((e) => TestParameter.fromMap(e)).toList();
+          final mappedParams =
+              apiParams.map((e) => TestParameter.fromMap(e)).toList();
           testParameters.value = mappedParams;
           dbHelper.syncTestParameters(mappedParams).catchError((_) {});
         }
         if (apiStandards.isNotEmpty) {
-          final mappedStandards = apiStandards.map((e) => QualityStandard.fromMap(e)).toList();
+          final mappedStandards =
+              apiStandards.map((e) => QualityStandard.fromMap(e)).toList();
           standards.value = mappedStandards;
-          dbHelper.syncQualityStandards(mappedStandards, waterType: 'Raw Water').catchError((_) {});
+          dbHelper
+              .syncQualityStandards(mappedStandards, waterType: 'Raw Water')
+              .catchError((_) {});
         }
       } catch (e) {
         debugPrint('API load raw water reference data error: $e');
@@ -198,7 +217,7 @@ class RawWaterEntryController extends GetxController {
     }
 
     if (isClosed) return;
-    
+
     // Categorize Standards
     sensoryStandards.clear();
     physioChemicalStandards.clear();
@@ -214,24 +233,26 @@ class RawWaterEntryController extends GetxController {
       if (param != null) {
         if (param.category == 'Sensory') {
           sensoryStandards.add(std);
-        } else if (param.category == 'Physical' || param.category == 'Chemical' || param.category == 'Physiochemical') {
+        } else if (param.category == 'Physical' ||
+            param.category == 'Chemical' ||
+            param.category == 'Physiochemical') {
           physioChemicalStandards.add(std);
         } else if (param.category == 'Microbiological') {
           microbiologicalStandards.add(std);
         }
       }
-      
+
       if (!formControllers.containsKey(std.parameterId)) {
         var textCtrl = TextEditingController();
         textCtrl.addListener(() => _validateField(std));
-        
+
         formControllers[std.parameterId] = textCtrl;
         formValidations[std.parameterId] = Rx<bool?>(null);
         formNoteControllers[std.parameterId] = TextEditingController();
         isNoteVisible[std.parameterId] = false.obs;
       }
     }
-    
+
     isLoading.value = false;
   }
 
@@ -257,7 +278,7 @@ class RawWaterEntryController extends GetxController {
     final pId = std.parameterId;
     final text = formControllers[pId]?.text.trim() ?? '';
     final param = getParameterDetails(pId);
-    
+
     if (text.isEmpty) {
       formValidations[pId]?.value = null;
     } else {
@@ -279,7 +300,8 @@ class RawWaterEntryController extends GetxController {
           } else if (text == 'غير مطابق') {
             formValidations[pId]?.value = false;
           } else {
-            formValidations[pId]?.value = (text.toLowerCase() == std.expectedText!.toLowerCase());
+            formValidations[pId]?.value =
+                (text.toLowerCase() == std.expectedText!.toLowerCase());
           }
         } else {
           if (text == 'غير مطابق') {
@@ -328,7 +350,7 @@ class RawWaterEntryController extends GetxController {
       Get.snackbar(
         'التقرير مقفل للتعديل',
         'لا يمكن تعديل التقرير بعد رفعه لدورة الاعتماد أو إغلاقه.${(log.rejectionReason ?? '').isNotEmpty ? '\nسبب الرفض: ${log.rejectionReason}' : ''}'
-        '${(log.correctiveAction ?? '').isNotEmpty ? '\nالإجراء التصحيحي: ${log.correctiveAction}' : ''}',
+            '${(log.correctiveAction ?? '').isNotEmpty ? '\nالإجراء التصحيحي: ${log.correctiveAction}' : ''}',
         backgroundColor: Colors.redAccent,
         colorText: Colors.white,
         snackPosition: SnackPosition.TOP,
@@ -346,7 +368,7 @@ class RawWaterEntryController extends GetxController {
     currentRejectedBy.value = log.rejectedBy ?? '';
     isCompliantDecision.value = log.isCompliant;
     isFormVisible.value = true;
-    
+
     // Set Shift
     try {
       selectedShiftObj.value = shifts.firstWhere((s) => s.id == log.shiftId);
@@ -367,9 +389,14 @@ class RawWaterEntryController extends GetxController {
       try {
         final logDetails = await WaterQualityApiService.to.getLogById(log.id!);
         if (logDetails != null && logDetails['results'] is List) {
-          results = (logDetails['results'] as List)
-              .map((r) => WaterQualityResult.fromMap(Map<String, dynamic>.from(r)))
-              .toList();
+          results =
+              (logDetails['results'] as List)
+                  .map(
+                    (r) => WaterQualityResult.fromMap(
+                      Map<String, dynamic>.from(r),
+                    ),
+                  )
+                  .toList();
         }
       } catch (e) {
         debugPrint('API getLogById error in loadReport: $e');
@@ -379,7 +406,7 @@ class RawWaterEntryController extends GetxController {
       final dbHelper = DatabaseHelper.instance;
       results = await dbHelper.getWaterQualityResultsByLogId(log.id!);
     }
-    
+
     for (var res in results) {
       final textCtrl = formControllers[res.parameterId];
       if (textCtrl != null) {
@@ -409,11 +436,21 @@ class RawWaterEntryController extends GetxController {
   Future<void> submitForm() async {
     // 1. Basic validation
     if (selectedShiftObj.value == null) {
-      Get.snackbar('تنبيه', 'الرجاء تحديد الوردية', backgroundColor: Colors.redAccent, colorText: Colors.white);
+      Get.snackbar(
+        'تنبيه',
+        'الرجاء تحديد الوردية',
+        backgroundColor: Colors.redAccent,
+        colorText: Colors.white,
+      );
       return;
     }
     if (batchNumberController.text.trim().isEmpty) {
-      Get.snackbar('تنبيه', 'الرجاء إدخال رقم العينة/الدفعة', backgroundColor: Colors.redAccent, colorText: Colors.white);
+      Get.snackbar(
+        'تنبيه',
+        'الرجاء إدخال رقم العينة/الدفعة',
+        backgroundColor: Colors.redAccent,
+        colorText: Colors.white,
+      );
       return;
     }
 
@@ -425,7 +462,12 @@ class RawWaterEntryController extends GetxController {
         continue;
       }
       if ((formControllers[std.parameterId]?.text.trim() ?? '').isEmpty) {
-        Get.snackbar('تنبيه', 'الرجاء إكمال جميع الفحوصات قبل رفع التقرير للاعتماد', backgroundColor: Colors.redAccent, colorText: Colors.white);
+        Get.snackbar(
+          'تنبيه',
+          'الرجاء إكمال جميع الفحوصات قبل رفع التقرير للاعتماد',
+          backgroundColor: Colors.redAccent,
+          colorText: Colors.white,
+        );
         return;
       }
     }
@@ -436,7 +478,8 @@ class RawWaterEntryController extends GetxController {
   Future<void> _saveData({required bool isDraft}) async {
     if (isSaving.value) return;
     isSaving.value = true;
-    if (Get.isRegistered<UserSessionService>() && !UserSessionService.to.canCreateWaterReports) {
+    if (Get.isRegistered<UserSessionService>() &&
+        !UserSessionService.to.canCreateWaterReports) {
       isSaving.value = false;
       Get.snackbar(
         'غير مصرح',
@@ -447,9 +490,12 @@ class RawWaterEntryController extends GetxController {
       return;
     }
 
-    final takerName = sampleTakerController.text.trim().isNotEmpty
-        ? sampleTakerController.text.trim()
-        : (Get.isRegistered<UserSessionService>() ? UserSessionService.to.currentUserName.value : 'أخصائي الجودة');
+    final takerName =
+        sampleTakerController.text.trim().isNotEmpty
+            ? sampleTakerController.text.trim()
+            : (Get.isRegistered<UserSessionService>()
+                ? UserSessionService.to.currentUserName.value
+                : 'أخصائي الجودة');
 
     // هل توجد معايير ميكروبيولوجية غير مُعبَّأة؟ → تُكمل لاحقاً (مرحلة ثانية)
     bool hasPendingMicro = false;
@@ -475,12 +521,14 @@ class RawWaterEntryController extends GetxController {
       return;
     }
 
-    final session = Get.isRegistered<UserSessionService>() ? UserSessionService.to : null;
+    final session =
+        Get.isRegistered<UserSessionService>() ? UserSessionService.to : null;
     final currentUserId = session?.currentUser.value?.id ?? 1;
 
     final log = WaterQualityLog(
       id: currentLogId,
-      branchId: selectedShiftObj.value?.branchId ?? (session?.assignedBranchId ?? 1),
+      branchId:
+          selectedShiftObj.value?.branchId ?? (session?.assignedBranchId ?? 1),
       shiftId: selectedShiftObj.value?.id ?? 1,
       createdBy: currentUserId,
       reportCategory: 'Raw Water',
@@ -488,7 +536,8 @@ class RawWaterEntryController extends GetxController {
       batchNumber: batchNumberController.text.trim(),
       isCompliant: isCompliantDecision.value ?? false,
       generalNotes: notesController.text.trim(),
-      approvalStatus: isDraft ? 'Draft' : 'Pending_QS', // Pending Quality Supervisor
+      approvalStatus:
+          isDraft ? 'Draft' : 'Pending_QS', // Pending Quality Supervisor
       waterSource: waterSourceController.text.trim(),
       wellNumber: wellNumberController.text.trim(),
       sampleTaker: takerName,
@@ -503,14 +552,16 @@ class RawWaterEntryController extends GetxController {
       final pId = std.parameterId;
       final text = formControllers[pId]?.text.trim() ?? '';
       final noteText = formNoteControllers[pId]?.text.trim() ?? '';
-      
-      if (text.isEmpty && noteText.isEmpty) continue; // Skip empty fields, allowed for drafts
+
+      if (text.isEmpty && noteText.isEmpty) {
+        continue; // Skip empty fields, allowed for drafts
+      }
 
       final param = getParameterDetails(pId);
-      
+
       double? numericVal;
       String? textVal;
-      
+
       if (param?.inputType == 'Numeric') {
         numericVal = double.tryParse(text);
       } else {
@@ -530,62 +581,23 @@ class RawWaterEntryController extends GetxController {
     }
 
     try {
-      WaterQualityLog effectiveLog = log;
-      List<WaterQualityResult> effectiveResults = results;
+      // 1) الحفظ في SQLite أولاً لضمان سرعة الاستجابة وعدم ضياع البيانات
+      final localSavedId = await DatabaseHelper.instance.saveWaterQualityReport(
+        log,
+        results,
+      );
+      currentLogId = localSavedId;
+      final effectiveLog = log.copyWith(id: localSavedId);
 
-      final int? previousLocalId = currentLogId;
-      int? apiSavedId;
+      // 2) جدولة المزامنة الفورية في الخلفية عبر SyncQueue (localFirst)
       if (Get.isRegistered<WaterQualityApiService>()) {
-        try {
-          apiSavedId = await WaterQualityApiService.to.saveLog(
-            log.toMap(),
-            results.map((r) => r.toMap()).toList(),
-          );
-          if (apiSavedId != null && apiSavedId != 0) {
-            if (previousLocalId != null && previousLocalId != apiSavedId) {
-              await DatabaseHelper.instance.deleteWaterQualityReport(previousLocalId);
-            }
-            currentLogId = apiSavedId;
-            effectiveLog = log.copyWith(id: apiSavedId);
-            effectiveResults = results.map((r) => WaterQualityResult(
-              id: r.id,
-              logId: apiSavedId!,
-              parameterId: r.parameterId,
-              numericResult: r.numericResult,
-              textResult: r.textResult,
-              isCompliant: r.isCompliant,
-              notes: r.notes,
-            )).toList();
-          }
-        } catch (e) {
-          debugPrint('API saveLog raw water error: $e');
-        }
+        await WaterQualityApiService.to.saveLog(
+          effectiveLog.toMap(),
+          results.map((r) => r.toMap()).toList(),
+          localFirst: true,
+        );
       }
 
-      if (Get.isRegistered<WaterQualityApiService>() &&
-          apiSavedId == null &&
-          !isDraft) {
-        final draftFallback = effectiveLog.copyWith(approvalStatus: 'Draft');
-        final localDraftId = await DatabaseHelper.instance.saveWaterQualityReport(
-          draftFallback,
-          effectiveResults,
-        );
-        currentLogId = localDraftId;
-        await loadReports();
-        Get.snackbar(
-          'تعذر الرفع إلى السيرفر',
-          'رفض الخادم حفظ التقرير — تم حفظ بياناتك كمسودة محلية ولم يتم تفريغ النموذج حتى لا تضيع مدخلاتك.',
-          backgroundColor: Colors.orange.shade800,
-          colorText: Colors.white,
-          snackPosition: SnackPosition.TOP,
-          duration: const Duration(seconds: 5),
-        );
-        return;
-      }
-
-      // حفظ نسخة الكاش المحلي متطابقة مع معرّف السيرفر (أو المعرف السالب الأوفلاين)
-      final localSavedId = await DatabaseHelper.instance.saveWaterQualityReport(effectiveLog, effectiveResults);
-      currentLogId ??= localSavedId;
       await loadReports();
 
       final bool isQueuedOffline = (currentLogId ?? 0) < 0;
@@ -595,7 +607,8 @@ class RawWaterEntryController extends GetxController {
         if (Get.isRegistered<NotificationService>()) {
           await NotificationService.to.sendNotification(
             title: 'تقرير فحص مياه خام بانتظار الاعتماد',
-            body: 'تم رفع تقرير عينة رقم (${log.batchNumber}) بواسطة $takerName وبانتظار اعتماد مشرف الجودة.',
+            body:
+                'تم رفع تقرير عينة رقم (${log.batchNumber}) بواسطة $takerName وبانتظار اعتماد مشرف الجودة.',
             reportId: currentLogId ?? log.id,
             reportCategory: 'Raw Water',
             targetRole: 'QualitySupervisor',
@@ -614,7 +627,10 @@ class RawWaterEntryController extends GetxController {
                     ? 'تم رفع التقرير للاعتماد. ملاحظة: الفحوصات الميكروبيولوجية تُكمل لاحقاً وستتطلب جولة اعتماد ثانية.'
                     : 'تم رفع التقرير للاعتماد بنجاح إلى مشرف الجودة')),
         snackPosition: SnackPosition.TOP,
-        backgroundColor: (isDraft || isQueuedOffline) ? Colors.blue.shade700 : Colors.green.shade600,
+        backgroundColor:
+            (isDraft || isQueuedOffline)
+                ? Colors.blue.shade700
+                : Colors.green.shade600,
         colorText: Colors.white,
         margin: const EdgeInsets.all(16),
       );
@@ -622,7 +638,12 @@ class RawWaterEntryController extends GetxController {
       isFormVisible.value = false; // Hide form and show drafts
       loadReports();
     } catch (e) {
-      Get.snackbar('خطأ', 'حدث خطأ أثناء الحفظ: $e', backgroundColor: Colors.redAccent, colorText: Colors.white);
+      Get.snackbar(
+        'خطأ',
+        'حدث خطأ أثناء الحفظ: $e',
+        backgroundColor: Colors.redAccent,
+        colorText: Colors.white,
+      );
     } finally {
       isSaving.value = false;
     }
@@ -650,10 +671,12 @@ class RawWaterEntryController extends GetxController {
     notesController.clear();
     waterSourceController.clear();
     wellNumberController.clear();
-    sampleTakerController.text = Get.isRegistered<UserSessionService>() &&
-            UserSessionService.to.currentRole.value == UserRole.qualitySpecialist
-        ? UserSessionService.to.currentUserName.value
-        : 'صلاح الجابري';
+    sampleTakerController.text =
+        Get.isRegistered<UserSessionService>() &&
+                UserSessionService.to.currentRole.value ==
+                    UserRole.qualitySpecialist
+            ? UserSessionService.to.currentUserName.value
+            : 'صلاح الجابري';
     ncrNumberController.clear();
     managerNotified.value = false;
     sourceSuspended.value = false;

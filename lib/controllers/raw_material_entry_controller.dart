@@ -297,66 +297,34 @@ class RawMaterialEntryController extends GetxController {
         approvalStatus: isDraft ? 'Draft' : 'Pending_QS',
       );
 
-      int? effectiveReportId = activeDraftId;
-      RawMaterialReport effectiveReport = report;
-      int? apiReportId;
-
-      if (Get.isRegistered<RawMaterialsApiService>()) {
-        try {
-          final generalWithTypes = generalItems.map((i) {
-            final map = i.toJson();
-            map['item_type'] = 'general';
-            return map;
-          }).toList();
-          final annexWithTypes = annexItems.map((i) {
-            final map = i.toJson();
-            map['item_type'] = 'annex';
-            return map;
-          }).toList();
-          final allItems = [...generalWithTypes, ...annexWithTypes];
-          apiReportId = await RawMaterialsApiService.to.saveTest(report.toJson(), allItems);
-          if (apiReportId != null && apiReportId != 0) {
-            if (activeDraftId != null && activeDraftId != apiReportId) {
-              await DatabaseHelper.instance.deleteRawMaterialReport(activeDraftId!);
-            }
-            effectiveReportId = apiReportId;
-            effectiveReport = report.copyWith(id: apiReportId);
-          }
-        } catch (e) {
-          debugPrint('API save raw material error: $e');
-        }
-      }
-
-      if (Get.isRegistered<RawMaterialsApiService>() &&
-          apiReportId == null &&
-          !isDraft) {
-        final draftFallback = effectiveReport.copyWith(approvalStatus: 'Draft');
-        final localDraftId = await DatabaseHelper.instance.saveRawMaterialReport(
-          reportId: effectiveReportId,
-          report: draftFallback,
-          generalResults: generalItems,
-          annexResults: annexItems,
-        );
-        activeDraftId = localDraftId;
-        await loadDrafts();
-        Get.snackbar(
-          'تعذر الرفع إلى السيرفر',
-          'رفض الخادم حفظ التقرير — تم حفظ بياناتك كمسودة محلية ولم يتم تفريغ النموذج حتى لا تضيع مدخلاتك.',
-          backgroundColor: Colors.orange.shade800,
-          colorText: Colors.white,
-          snackPosition: SnackPosition.TOP,
-          duration: const Duration(seconds: 5),
-        );
-        return;
-      }
-
-      // حفظ نسخة الكاش المحلي متطابقة مع معرف السيرفر (أو المعرف السالب الأوفلاين)
+      // 1) الحفظ في SQLite أولاً لضمان سرعة الاستجابة وعدم ضياع البيانات
       final savedId = await DatabaseHelper.instance.saveRawMaterialReport(
-        reportId: effectiveReportId,
-        report: effectiveReport,
+        reportId: activeDraftId,
+        report: report,
         generalResults: generalItems,
         annexResults: annexItems,
       );
+      final effectiveReport = report.copyWith(id: savedId);
+
+      // 2) جدولة المزامنة الفورية في الخلفية عبر SyncQueue (localFirst)
+      if (Get.isRegistered<RawMaterialsApiService>()) {
+        final generalWithTypes = generalItems.map((i) {
+          final map = i.toJson();
+          map['item_type'] = 'general';
+          return map;
+        }).toList();
+        final annexWithTypes = annexItems.map((i) {
+          final map = i.toJson();
+          map['item_type'] = 'annex';
+          return map;
+        }).toList();
+        final allItems = [...generalWithTypes, ...annexWithTypes];
+        await RawMaterialsApiService.to.saveTest(
+          effectiveReport.toJson(),
+          allItems,
+          localFirst: true,
+        );
+      }
 
       activeDraftId = null;
       await loadDrafts();

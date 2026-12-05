@@ -38,7 +38,7 @@ class HygieneReportDisplayView extends StatelessWidget {
     return AppScaffold(
       title: 'قائمة التفتيش على النظافة الشخصية',
       actions: [
-        if (UserSessionService.to.canExportPdf)
+        if (UserSessionService.to.canPrintHygiene)
           IconButton(
             icon: const Icon(Icons.print_outlined),
             tooltip: 'طباعة / تصدير PDF',
@@ -1112,7 +1112,7 @@ class HygieneReportDisplayView extends StatelessWidget {
             ],
           ),
 
-          if (UserSessionService.to.canExportPdf)
+          if (UserSessionService.to.canPrintHygiene)
             ElevatedButton.icon(
               onPressed: controller.printReport,
               icon: const Icon(Icons.print, size: 18),

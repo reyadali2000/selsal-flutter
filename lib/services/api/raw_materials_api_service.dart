@@ -8,8 +8,14 @@ class RawMaterialsApiService extends GetxService {
   final ApiClient _client = ApiClient.to;
 
   /// جلب تقارير فحص المواد الأولية
-  Future<List<Map<String, dynamic>>> getReports({int? branchId}) async {
-    final response = await _client.get('/RawMaterials/reports', queryParams: {'branchId': branchId});
+  Future<List<Map<String, dynamic>>> getReports({
+    int? branchId,
+    int limit = 100,
+  }) async {
+    final response = await _client.get('/RawMaterials/reports', queryParams: {
+      'branchId': branchId,
+      'limit': limit,
+    });
     if (response.isSuccess && response.data is List) {
       return (response.data as List).map((e) => Map<String, dynamic>.from(e)).toList();
     }
@@ -194,7 +200,11 @@ class RawMaterialsApiService extends GetxService {
       );
 
   /// حفظ أو رفع تقرير فحص مواد أولية (يدعم العمل أوفلاين والمزامنة التلقائية)
-  Future<int?> saveReport(Map<String, dynamic> report, List<Map<String, dynamic>> items) async {
+  Future<int?> saveReport(
+    Map<String, dynamic> report,
+    List<Map<String, dynamic>> items, {
+    bool localFirst = false,
+  }) async {
     final rawId = report['id'];
     final int localEntityId = (rawId is int && rawId != 0)
         ? rawId
@@ -214,6 +224,7 @@ class RawMaterialsApiService extends GetxService {
       body: body,
       entityType: 'raw_materials_report',
       entityId: localEntityId,
+      localFirst: localFirst,
     );
     if (response.isSuccess) {
       if (response.wasQueuedOffline) {
@@ -232,8 +243,12 @@ class RawMaterialsApiService extends GetxService {
   }
 
   /// الاسم البديل المتوافق لـ saveReport
-  Future<int?> saveTest(Map<String, dynamic> report, List<Map<String, dynamic>> items) =>
-      saveReport(report, items);
+  Future<int?> saveTest(
+    Map<String, dynamic> report,
+    List<Map<String, dynamic>> items, {
+    bool localFirst = false,
+  }) =>
+      saveReport(report, items, localFirst: localFirst);
 
   /// حذف تقرير فحص مواد أولية (يدعم طابور المزامنة دون اتصال)
   Future<bool> deleteReport(int id) async {

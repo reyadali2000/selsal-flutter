@@ -133,27 +133,43 @@ class DynamicReportRecordsController extends GetxController {
       final branchId = Get.isRegistered<UserSessionService>()
           ? UserSessionService.to.effectiveBranchFilter
           : null;
+      final bool isOnline = !Get.isRegistered<SyncManager>() || SyncManager.to.isOnline.value;
 
-      // 1) جلب السجلات المحلية أولاً (للعرض الفوري وللاحتفاظ بالسجلات الأوفلاين id < 0)
+      // 1) جلب السجلات المحلية غير المزامَنة فقط (id < 0) في وضع عدم الاتصال
       final localRecords = await DatabaseHelper.instance.getLocalDynamicReportRecords(
         reportId: reportId!,
         branchId: branchId,
       );
       final unsyncedLocal = localRecords.where((r) => (r.id ?? 0) < 0).toList();
-      if (localRecords.isNotEmpty && records.isEmpty) {
+      if (!isOnline) {
+        records.assignAll(unsyncedLocal);
+      } else if (localRecords.isNotEmpty && records.isEmpty) {
         records.assignAll(localRecords);
       }
 
-      // 2) جلب تفاصيل القالب (مع بديل محلي عند انقطاع الشبكة)
-      DynamicReport? fetchedReport;
-      try {
-        fetchedReport = await DynamicReportsApiService.to.getTemplateDetails(reportId!);
-      } catch (_) {}
-
-      if (fetchedReport == null && report == null && Get.isRegistered<DynamicReportsListController>()) {
-        fetchedReport = Get.find<DynamicReportsListController>()
+      // 2) جلب تفاصيل القالب من الكاش المحلي فوراً ثم التحديث من السيرفر إن أمكن
+      DynamicReport? cachedReport = await DatabaseHelper.instance.getCachedDynamicTemplateDetails(reportId!);
+      if (cachedReport == null && report == null && Get.isRegistered<DynamicReportsListController>()) {
+        cachedReport = Get.find<DynamicReportsListController>()
             .reports
             .firstWhereOrNull((r) => r.id == reportId);
+      }
+
+      if (cachedReport != null) {
+        if (!UserSessionService.to.canViewDynamicReport(cachedReport.id, cachedReport.categoryId)) {
+          Get.snackbar('غير مصرح', 'لا تملك صلاحية استعراض هذا التقرير');
+          Get.back();
+          return;
+        }
+        report = cachedReport;
+        reportName.value = cachedReport.name;
+      }
+
+      DynamicReport? fetchedReport;
+      if (isOnline) {
+        try {
+          fetchedReport = await DynamicReportsApiService.to.getTemplateDetails(reportId!);
+        } catch (_) {}
       }
 
       final activeReport = fetchedReport ?? report;
@@ -167,30 +183,34 @@ class DynamicReportRecordsController extends GetxController {
         reportName.value = activeReport.name;
       }
 
-      if (Get.isRegistered<DynamicReportsApiService>()) {
+      if (isOnline && Get.isRegistered<DynamicReportsApiService>()) {
         try {
           final apiRecords = await DynamicReportsApiService.to.getRecords(
             reportId: reportId!,
             branchId: branchId,
           );
-          final merged = [...unsyncedLocal, ...apiRecords];
-          if (silent) {
-            final bool hasChanged = merged.length != records.length ||
-                _hasRecordsChanged(records, merged);
-            if (hasChanged) {
+          if (apiRecords.isNotEmpty || localRecords.isEmpty) {
+            final merged = [...unsyncedLocal, ...apiRecords];
+            if (silent) {
+              final bool hasChanged = merged.length != records.length ||
+                  _hasRecordsChanged(records, merged);
+              if (hasChanged) {
+                records.assignAll(merged);
+              }
+            } else {
               records.assignAll(merged);
             }
-          } else {
-            records.assignAll(merged);
+            isLoading.value = false;
+            return;
           }
-          isLoading.value = false;
-          return;
         } catch (e) {
           debugPrint('API load dynamic records error: $e');
         }
       }
 
-      if (records.isEmpty) {
+      if (!isOnline) {
+        records.assignAll(unsyncedLocal);
+      } else if (records.isEmpty) {
         records.assignAll(localRecords);
       }
     } catch (e) {

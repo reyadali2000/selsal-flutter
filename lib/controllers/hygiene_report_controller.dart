@@ -463,75 +463,9 @@ class HygieneReportController extends GetxController {
           ? session.currentUserName.value
           : 'أخصائي الجودة';
 
-      int? savedReportId;
-      if (Get.isRegistered<HygieneApiService>()) {
-        try {
-          final detailsList = <Map<String, dynamic>>[];
-          for (var emp in employees) {
-            for (var crit in criteria) {
-              final val = complianceMatrix[_k(emp.id!, crit.id!)];
-              detailsList.add({
-                'employeeId': emp.id,
-                'checklistItemId': crit.id,
-                'isCompliant': val == true,
-                'notes': val == false ? correctiveActions[emp.id!] : null,
-              });
-            }
-          }
-          savedReportId = await HygieneApiService.to.saveReport({
-            'id': _activeDraftId ?? 0,
-            'branchId': branchId,
-            'branchName': branchName,
-            'supervisorName': supervisorName,
-            'shiftId': selectedShiftId.value,
-            'shiftName': selectedShiftName.value,
-            'employeeCount': employees.length,
-            'approvalStatus': isDraft ? 'Draft' : 'Pending_QS',
-            'details': detailsList,
-          });
-        } catch (e) {
-          debugPrint('API save hygiene report error: $e');
-        }
-      }
-
-      // إذا كانت المسودة المحلية تحمل معرّفاً مختلفاً عن معرّف السيرفر الجديد، نحذف المسودة المحلية القديمة لمنع الازدواجية
-      if (_activeDraftId != null && savedReportId != null && savedReportId != 0 && savedReportId != _activeDraftId) {
-        await DatabaseHelper.instance.deleteHygieneReport(_activeDraftId!);
-      }
-
-      if (Get.isRegistered<HygieneApiService>() &&
-          savedReportId == null &&
-          !isDraft) {
-        final localDraftId = await DatabaseHelper.instance.saveHygieneReport(
-          reportId: _activeDraftId,
-          branchId: branchId,
-          branchName: branchName,
-          shiftId: selectedShiftId.value,
-          shiftName: selectedShiftName.value,
-          supervisorName: supervisorName,
-          employees: employees,
-          criteria: criteria,
-          complianceMatrix: complianceMatrix,
-          correctiveActions: correctiveActions,
-          approvalStatus: 'Draft',
-        );
-        _activeDraftId = localDraftId;
-        await loadDrafts();
-        Get.snackbar(
-          'تعذر الرفع إلى السيرفر',
-          'رفض الخادم حفظ التقرير — تم حفظ بياناتك كمسودة محلية ولم يتم إغلاق النموذج حتى لا تضيع مدخلاتك.',
-          backgroundColor: Colors.orange.shade800,
-          colorText: Colors.white,
-          snackPosition: SnackPosition.TOP,
-          duration: const Duration(seconds: 5),
-        );
-        return;
-      }
-
-      // حفظ نسخة الكاش المحلي دائماً (سواء في حالة الاتصال أو الأوفلاين)
-      final effectiveId = (savedReportId != null && savedReportId != 0) ? savedReportId : _activeDraftId;
+      // 1) الحفظ في SQLite أولاً لضمان سرعة الاستجابة وعدم ضياع البيانات
       final localSavedId = await DatabaseHelper.instance.saveHygieneReport(
-        reportId: effectiveId,
+        reportId: _activeDraftId,
         branchId: branchId,
         branchName: branchName,
         shiftId: selectedShiftId.value,
@@ -543,10 +477,38 @@ class HygieneReportController extends GetxController {
         correctiveActions: correctiveActions,
         approvalStatus: isDraft ? 'Draft' : 'Pending_QS',
       );
-      if (savedReportId == null || savedReportId == 0) {
-        savedReportId = localSavedId;
+      int savedReportId = localSavedId;
+
+      // 2) جدولة المزامنة الفورية في الخلفية عبر SyncQueue (localFirst)
+      if (Get.isRegistered<HygieneApiService>()) {
+        final detailsList = <Map<String, dynamic>>[];
+        for (var emp in employees) {
+          for (var crit in criteria) {
+            final val = complianceMatrix[_k(emp.id!, crit.id!)];
+            detailsList.add({
+              'employeeId': emp.id,
+              'checklistItemId': crit.id,
+              'isCompliant': val == true,
+              'notes': val == false ? correctiveActions[emp.id!] : null,
+            });
+          }
+        }
+        await HygieneApiService.to.saveReport(
+          {
+            'id': localSavedId,
+            'branchId': branchId,
+            'branchName': branchName,
+            'supervisorName': supervisorName,
+            'shiftId': selectedShiftId.value,
+            'shiftName': selectedShiftName.value,
+            'employeeCount': employees.length,
+            'approvalStatus': isDraft ? 'Draft' : 'Pending_QS',
+            'details': detailsList,
+          },
+          localFirst: true,
+        );
       }
-      
+
       _activeDraftId = null;
       await loadDrafts();
 

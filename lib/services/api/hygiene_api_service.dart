@@ -8,8 +8,14 @@ class HygieneApiService extends GetxService {
   final ApiClient _client = ApiClient.to;
 
   /// جلب تقارير النظافة
-  Future<List<Map<String, dynamic>>> getReports({int? branchId}) async {
-    final response = await _client.get('/Hygiene/reports', queryParams: {'branchId': branchId});
+  Future<List<Map<String, dynamic>>> getReports({
+    int? branchId,
+    int limit = 100,
+  }) async {
+    final response = await _client.get('/Hygiene/reports', queryParams: {
+      'branchId': branchId,
+      'limit': limit,
+    });
     if (response.isSuccess && response.data is List) {
       return (response.data as List).map((e) => Map<String, dynamic>.from(e)).toList();
     }
@@ -214,7 +220,10 @@ class HygieneApiService extends GetxService {
   }
 
   /// حفظ تقرير نظافة جديد (يدعم العمل أوفلاين والمزامنة التلقائية)
-  Future<int?> saveReport(Map<String, dynamic> reportData) async {
+  Future<int?> saveReport(
+    Map<String, dynamic> reportData, {
+    bool localFirst = false,
+  }) async {
     final rawId = reportData['id'];
     final int localEntityId = (rawId is int && rawId != 0)
         ? rawId
@@ -230,6 +239,7 @@ class HygieneApiService extends GetxService {
       body: payload,
       entityType: 'hygiene_report',
       entityId: localEntityId,
+      localFirst: localFirst,
     );
     if (response.isSuccess) {
       if (response.wasQueuedOffline) {

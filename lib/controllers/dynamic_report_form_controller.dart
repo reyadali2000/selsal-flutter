@@ -11,7 +11,6 @@ import '../services/database_helper.dart';
 import '../utils/calculated_field_helper.dart';
 import '../services/api/dynamic_reports_api_service.dart';
 
-
 class DynamicReportFormController extends GetxController {
   /// توليد معرّف فريد للتقرير من جهة العميل (RFC 4122 v4 UUID) لمنع التكرار (Idempotency)
   String _generateClientUuid() {
@@ -22,8 +21,9 @@ class DynamicReportFormController extends GetxController {
     final hex = values.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
     return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
   }
+
   final formKey = GlobalKey<FormState>();
-  
+
   var isLoading = true.obs;
   var isSaving = false.obs;
   var isEditMode = false.obs;
@@ -33,12 +33,12 @@ class DynamicReportFormController extends GetxController {
   var drafts = <DynamicReportRecord>[].obs;
   var isLoadingDrafts = false.obs;
   var isCloningLastRecord = false.obs;
-  
+
   var report = Rxn<DynamicReport>();
-  
+
   // fieldId -> value
   var fieldValues = <int, dynamic>{}.obs;
-  
+
   // Controllers for text fields to manage state cleanly
   var textControllers = <int, TextEditingController>{};
 
@@ -71,13 +71,24 @@ class DynamicReportFormController extends GetxController {
     }
   }
 
+  Future<DynamicReport?> _loadTemplateCacheFirst(int reportId) async {
+    final cached = await DatabaseHelper.instance
+        .getCachedDynamicTemplateDetails(reportId);
+    if (cached != null && (cached.sections?.isNotEmpty ?? false)) {
+      return cached;
+    }
+    return await DynamicReportsApiService.to.getTemplateDetails(reportId);
+  }
 
   Future<void> loadReportAndDrafts(int reportId) async {
     isLoading.value = true;
     try {
-      final loadedReport = await DynamicReportsApiService.to.getTemplateDetails(reportId);
+      final loadedReport = await _loadTemplateCacheFirst(reportId);
       if (loadedReport != null) {
-        if (!UserSessionService.to.canFillDynamicReport(loadedReport.id, loadedReport.categoryId)) {
+        if (!UserSessionService.to.canFillDynamicReport(
+          loadedReport.id,
+          loadedReport.categoryId,
+        )) {
           Get.snackbar('غير مصرح', 'لا تملك صلاحية تعبئة هذا التقرير');
           Get.back();
           return;
@@ -101,15 +112,19 @@ class DynamicReportFormController extends GetxController {
     if (targetId == null) return;
     isLoadingDrafts.value = true;
     try {
-      final localRecords = await DatabaseHelper.instance.getLocalDynamicReportRecords(
-        reportId: targetId,
-      );
-      final localDrafts = localRecords.where((r) => r.approvalStatus == 'Draft').toList();
-      final unsyncedLocalDrafts = localDrafts.where((r) => (r.id ?? 0) < 0).toList();
+      final localRecords = await DatabaseHelper.instance
+          .getLocalDynamicReportRecords(reportId: targetId);
+      final localDrafts =
+          localRecords.where((r) => r.approvalStatus == 'Draft').toList();
+      final unsyncedLocalDrafts =
+          localDrafts.where((r) => (r.id ?? 0) < 0).toList();
 
       try {
-        final allRecords = await DynamicReportsApiService.to.getRecords(reportId: targetId);
-        final apiDrafts = allRecords.where((r) => r.approvalStatus == 'Draft').toList();
+        final allRecords = await DynamicReportsApiService.to.getRecords(
+          reportId: targetId,
+        );
+        final apiDrafts =
+            allRecords.where((r) => r.approvalStatus == 'Draft').toList();
         drafts.value = [...unsyncedLocalDrafts, ...apiDrafts];
       } catch (_) {
         drafts.value = localDrafts;
@@ -146,8 +161,14 @@ class DynamicReportFormController extends GetxController {
     final confirm = await Get.dialog<bool>(
       AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('تأكيد حذف المسودة', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-        content: Text('هل أنت متأكد من حذف هذه المسودة المؤرشفة (#${draft.id})؟\nلا يمكن التراجع عن هذا الإجراء.', style: const TextStyle(fontSize: 14)),
+        title: const Text(
+          'تأكيد حذف المسودة',
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+        ),
+        content: Text(
+          'هل أنت متأكد من حذف هذه المسودة المؤرشفة (#${draft.id})؟\nلا يمكن التراجع عن هذا الإجراء.',
+          style: const TextStyle(fontSize: 14),
+        ),
         actions: [
           TextButton(
             onPressed: () => Get.back(result: false),
@@ -157,10 +178,15 @@ class DynamicReportFormController extends GetxController {
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.red.shade700,
               foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
             ),
             onPressed: () => Get.back(result: true),
-            child: const Text('حذف', style: TextStyle(fontWeight: FontWeight.bold)),
+            child: const Text(
+              'حذف',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
           ),
         ],
       ),
@@ -186,9 +212,12 @@ class DynamicReportFormController extends GetxController {
   Future<void> loadReport(int reportId) async {
     isLoading.value = true;
     try {
-      final loadedReport = await DynamicReportsApiService.to.getTemplateDetails(reportId);
+      final loadedReport = await _loadTemplateCacheFirst(reportId);
       if (loadedReport != null) {
-        if (!UserSessionService.to.canFillDynamicReport(loadedReport.id, loadedReport.categoryId)) {
+        if (!UserSessionService.to.canFillDynamicReport(
+          loadedReport.id,
+          loadedReport.categoryId,
+        )) {
           Get.snackbar('غير مصرح', 'لا تملك صلاحية تعبئة هذا التقرير');
           Get.back();
           return;
@@ -209,7 +238,8 @@ class DynamicReportFormController extends GetxController {
   Future<void> loadRecordAndReport(int recId, int? repId) async {
     isLoading.value = true;
     try {
-      final recordData = await DynamicReportsApiService.to.getRecordDetailsWithValues(recId);
+      final recordData = await DynamicReportsApiService.to
+          .getRecordDetailsWithValues(recId);
       final rec = recordData?['record'] as DynamicReportRecord?;
       if (rec != null) {
         // يُسمح فقط بتعديل المسودات؛ أي تقرير دخل دورة الاعتماد أو اعتُمد أو رُفض يكون مقفلاً
@@ -218,7 +248,7 @@ class DynamicReportFormController extends GetxController {
           Get.snackbar(
             'التقرير مقفل للتعديل',
             'لا يمكن تعديل التقرير بعد رفعه لدورة الاعتماد أو إغلاقه.${(rec.rejectionReason ?? '').isNotEmpty ? '\nسبب الرفض: ${rec.rejectionReason}' : ''}'
-            '${(rec.correctiveAction ?? '').isNotEmpty ? '\nالإجراء التصحيحي: ${rec.correctiveAction}' : ''}',
+                '${(rec.correctiveAction ?? '').isNotEmpty ? '\nالإجراء التصحيحي: ${rec.correctiveAction}' : ''}',
             backgroundColor: Colors.redAccent,
             colorText: Colors.white,
             snackPosition: SnackPosition.TOP,
@@ -230,9 +260,12 @@ class DynamicReportFormController extends GetxController {
         }
         existingRecord.value = rec;
         final targetReportId = repId ?? rec.reportId;
-        final loadedReport = await DynamicReportsApiService.to.getTemplateDetails(targetReportId);
+        final loadedReport = await _loadTemplateCacheFirst(targetReportId);
         if (loadedReport != null) {
-          if (!UserSessionService.to.canFillDynamicReport(loadedReport.id, loadedReport.categoryId)) {
+          if (!UserSessionService.to.canFillDynamicReport(
+            loadedReport.id,
+            loadedReport.categoryId,
+          )) {
             Get.snackbar('غير مصرح', 'لا تملك صلاحية تعديل هذا التقرير');
             Get.back();
             return;
@@ -241,7 +274,8 @@ class DynamicReportFormController extends GetxController {
           _initFields(loadedReport);
 
           // Load existing values for record
-          final loadedValues = recordData!['values'] as List<DynamicReportValue>;
+          final loadedValues =
+              recordData!['values'] as List<DynamicReportValue>;
           for (var v in loadedValues) {
             fieldValues[v.fieldId] = v.value;
             if (textControllers.containsKey(v.fieldId)) {
@@ -268,24 +302,37 @@ class DynamicReportFormController extends GetxController {
 
   void _initFields(DynamicReport r) {
     if (r.sections == null) return;
-    
+
     for (var section in r.sections!) {
       if (section.fields == null) continue;
-      
+
       for (var field in section.fields!) {
         // تحديد القيمة الافتراضية الذكية إن لم تكن محددة مسبقاً
         String? initialDefault = field.defaultValue;
-        if ((initialDefault == null || initialDefault.trim().isEmpty) && field.fieldType != 'instructions') {
+        if ((initialDefault == null || initialDefault.trim().isEmpty) &&
+            field.fieldType != 'instructions') {
           final key = field.fieldKey.toLowerCase();
           final lbl = field.label.toLowerCase();
-          if (field.fieldType == 'date' || key.contains('date') || lbl.contains('تاريخ')) {
+          if (field.fieldType == 'date' ||
+              key.contains('date') ||
+              lbl.contains('تاريخ')) {
             initialDefault = DateFormat('yyyy-MM-dd').format(DateTime.now());
           } else if (key.contains('day') || lbl.contains('اليوم')) {
-            const arDays = ['الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', 'الأحد'];
+            const arDays = [
+              'الإثنين',
+              'الثلاثاء',
+              'الأربعاء',
+              'الخميس',
+              'الجمعة',
+              'السبت',
+              'الأحد',
+            ];
             final currentDay = arDays[DateTime.now().weekday - 1];
             if (field.options.isNotEmpty) {
               initialDefault = field.options.firstWhere(
-                (o) => o == currentDay || o.replaceAll('إ', 'ا') == currentDay.replaceAll('إ', 'ا'),
+                (o) =>
+                    o == currentDay ||
+                    o.replaceAll('إ', 'ا') == currentDay.replaceAll('إ', 'ا'),
                 orElse: () => currentDay,
               );
             } else {
@@ -314,8 +361,22 @@ class DynamicReportFormController extends GetxController {
 
         // Initialize TextControllers for text-based fields
         final normalizedType = field.fieldType.toLowerCase().trim();
-        if (['text', 'multiline_text', 'textarea', 'multiline', 'number', 'int', 'integer', 'decimal', 'float', 'double', 'note'].contains(normalizedType)) {
-          textControllers[field.id!] = TextEditingController(text: initialDefault ?? '');
+        if ([
+          'text',
+          'multiline_text',
+          'textarea',
+          'multiline',
+          'number',
+          'int',
+          'integer',
+          'decimal',
+          'float',
+          'double',
+          'note',
+        ].contains(normalizedType)) {
+          textControllers[field.id!] = TextEditingController(
+            text: initialDefault ?? '',
+          );
         }
       }
     }
@@ -381,7 +442,9 @@ class DynamicReportFormController extends GetxController {
   bool _isReportDateField(DynamicReportField field) {
     final key = field.fieldKey.toLowerCase();
     final lbl = field.label.toLowerCase();
-    return field.fieldType == 'date' || key.contains('date') || lbl.contains('تاريخ');
+    return field.fieldType == 'date' ||
+        key.contains('date') ||
+        lbl.contains('تاريخ');
   }
 
   bool _isDayNameField(DynamicReportField field) {
@@ -401,20 +464,28 @@ class DynamicReportFormController extends GetxController {
         startNewReport();
       }
 
-      final allRecords = await DynamicReportsApiService.to.getRecords(reportId: repId);
+      final allRecords = await DynamicReportsApiService.to.getRecords(
+        reportId: repId,
+      );
       final currentRecId = existingRecord.value?.id;
-      final candidates = allRecords
-          .where((r) =>
-              r.id != null &&
-              r.id != currentRecId &&
-              r.approvalStatus != 'Draft' &&
-              r.status != 'Draft')
-          .toList();
+      final candidates =
+          allRecords
+              .where(
+                (r) =>
+                    r.id != null &&
+                    r.id != currentRecId &&
+                    r.approvalStatus != 'Draft' &&
+                    r.status != 'Draft',
+              )
+              .toList();
 
       // إذا لم يوجد سجل مرسل، يمكن النسخ من أحدث مسودة سابقة
-      final fallbackCandidates = candidates.isNotEmpty
-          ? candidates
-          : allRecords.where((r) => r.id != null && r.id != currentRecId).toList();
+      final fallbackCandidates =
+          candidates.isNotEmpty
+              ? candidates
+              : allRecords
+                  .where((r) => r.id != null && r.id != currentRecId)
+                  .toList();
 
       if (fallbackCandidates.isEmpty) {
         Get.snackbar(
@@ -427,14 +498,19 @@ class DynamicReportFormController extends GetxController {
         return;
       }
 
-      fallbackCandidates.sort((a, b) => (b.createdAt ?? DateTime(2000)).compareTo(a.createdAt ?? DateTime(2000)));
+      fallbackCandidates.sort(
+        (a, b) => (b.createdAt ?? DateTime(2000)).compareTo(
+          a.createdAt ?? DateTime(2000),
+        ),
+      );
       final latestRecord = fallbackCandidates.first;
 
       List<DynamicReportValue> sourceValues = [];
       Map<String, dynamic> sourceDataJson = {};
 
       if (latestRecord.id! > 0) {
-        final detail = await DynamicReportsApiService.to.getRecordDetailsWithValues(latestRecord.id!);
+        final detail = await DynamicReportsApiService.to
+            .getRecordDetailsWithValues(latestRecord.id!);
         if (detail != null) {
           sourceValues = (detail['values'] as List<DynamicReportValue>?) ?? [];
           final recObj = detail['record'] as DynamicReportRecord?;
@@ -449,7 +525,9 @@ class DynamicReportFormController extends GetxController {
         }
       }
 
-      if (sourceDataJson.isEmpty && latestRecord.dataJson != null && latestRecord.dataJson!.trim().isNotEmpty) {
+      if (sourceDataJson.isEmpty &&
+          latestRecord.dataJson != null &&
+          latestRecord.dataJson!.trim().isNotEmpty) {
         try {
           final decoded = jsonDecode(latestRecord.dataJson!);
           if (decoded is Map<String, dynamic>) {
@@ -466,15 +544,20 @@ class DynamicReportFormController extends GetxController {
         for (final field in fields) {
           if (field.id == null) continue;
           // استثناء حقول التاريخ واليوم والحقول المحسوبة لتبقى محدثة بتاريخ اليوم
-          if (_isDayNameField(field) || _isReportDateField(field) || field.fieldType == 'calculated') {
+          if (_isDayNameField(field) ||
+              _isReportDateField(field) ||
+              field.fieldType == 'calculated') {
             continue;
           }
 
           String? clonedVal;
           final matchedVal = sourceValues.firstWhereOrNull(
-            (v) => v.fieldId == field.id || (v.fieldKey != null && v.fieldKey == field.fieldKey),
+            (v) =>
+                v.fieldId == field.id ||
+                (v.fieldKey != null && v.fieldKey == field.fieldKey),
           );
-          if (matchedVal?.value != null && matchedVal!.value!.trim().isNotEmpty) {
+          if (matchedVal?.value != null &&
+              matchedVal!.value!.trim().isNotEmpty) {
             clonedVal = matchedVal.value;
           } else if (sourceDataJson.containsKey(field.fieldKey)) {
             final entry = sourceDataJson[field.fieldKey];
@@ -527,9 +610,12 @@ class DynamicReportFormController extends GetxController {
         existing.toLowerCase() != 'currentuser') {
       return DynamicReportRecord.sanitizeCreatorName(existing);
     }
-    final session = Get.isRegistered<UserSessionService>() ? UserSessionService.to : null;
+    final session =
+        Get.isRegistered<UserSessionService>() ? UserSessionService.to : null;
     final userFullName = session?.currentUser.value?.fullName.trim();
-    if (userFullName != null && userFullName.isNotEmpty && !userFullName.toLowerCase().contains('current_user')) {
+    if (userFullName != null &&
+        userFullName.isNotEmpty &&
+        !userFullName.toLowerCase().contains('current_user')) {
       return DynamicReportRecord.sanitizeCreatorName(userFullName);
     }
     final name = session?.currentUserName.value.trim() ?? '';
@@ -579,11 +665,13 @@ class DynamicReportFormController extends GetxController {
         value = textControllers[fieldId]!.text;
       }
       if (value != null && value.toString().isNotEmpty) {
-        values.add(DynamicReportValue(
-          recordId: existingRecord.value?.id ?? 0,
-          fieldId: fieldId,
-          value: value.toString(),
-        ));
+        values.add(
+          DynamicReportValue(
+            recordId: existingRecord.value?.id ?? 0,
+            fieldId: fieldId,
+            value: value.toString(),
+          ),
+        );
       }
     });
     return values;
@@ -596,13 +684,15 @@ class DynamicReportFormController extends GetxController {
 
       final currentUser = UserSessionService.to.currentUser.value;
       final int userBranchId = currentUser?.branchId ?? 1;
-      final String userBranchName = userBranchId == 2
-          ? 'مصنع سنحان'
-          : 'مصنع أرتل';
-      final activeShift = await FactoryShiftsService.instance.getActiveShiftNow(userBranchId);
+      final String userBranchName =
+          userBranchId == 2 ? 'مصنع سنحان' : 'مصنع أرتل';
+      final activeShift = await FactoryShiftsService.instance.getActiveShiftNow(
+        userBranchId,
+      );
       final String activeShiftName = activeShift?.name ?? 'الوردية الأولى';
 
-      final String recordClientUuid = existingRecord.value?.clientUuid ?? _generateClientUuid();
+      final String recordClientUuid =
+          existingRecord.value?.clientUuid ?? _generateClientUuid();
 
       final record = DynamicReportRecord(
         id: existingRecord.value?.id,
@@ -626,7 +716,7 @@ class DynamicReportFormController extends GetxController {
 
       final values = _buildValuesList();
       final dataJsonMap = _buildDataJsonMap();
-      
+
       final recordWithDataJson = DynamicReportRecord(
         id: record.id,
         clientUuid: record.clientUuid,
@@ -646,16 +736,18 @@ class DynamicReportFormController extends GetxController {
       );
 
       final int? previousLocalId = existingRecord.value?.id;
-      final int savedDraftId = await DynamicReportsApiService.to.saveRecord(recordWithDataJson, values);
-      final recordToCache = savedDraftId > 0
-          ? recordWithDataJson.copyWith(id: savedDraftId)
-          : (recordWithDataJson.id != null && recordWithDataJson.id! < 0
-              ? recordWithDataJson
-              : recordWithDataJson.copyWith(id: -DateTime.now().millisecondsSinceEpoch));
-      await DatabaseHelper.instance.saveDynamicReportRecordLocal(
-        recordToCache,
+      final localInitial = (recordWithDataJson.id != null && recordWithDataJson.id! != 0)
+          ? recordWithDataJson
+          : recordWithDataJson.copyWith(id: -DateTime.now().millisecondsSinceEpoch);
+      final int localSavedId = await DatabaseHelper.instance.saveDynamicReportRecordLocal(
+        localInitial,
         values,
         previousLocalId: previousLocalId,
+      );
+      await DynamicReportsApiService.to.saveRecord(
+        localInitial.copyWith(id: localSavedId),
+        values,
+        localFirst: true,
       );
 
       await loadDrafts();
@@ -701,29 +793,34 @@ class DynamicReportFormController extends GetxController {
       final userName = currentInspectorName;
 
       final bool requiresApproval = report.value?.approvalType != 'none';
-      final bool isThreeLevel = report.value?.approvalType == 'three_level' ||
+      final bool isThreeLevel =
+          report.value?.approvalType == 'three_level' ||
           report.value?.approvalType == 'three_level_qm';
-        
-      String initialApprovalStatus = requiresApproval 
-          ? (isThreeLevel ? 'Pending_QS' : 'Pending_QM') 
-          : 'Approved';
+
+      String initialApprovalStatus =
+          requiresApproval
+              ? (isThreeLevel ? 'Pending_QS' : 'Pending_QM')
+              : 'Approved';
       String initialStatus = initialApprovalStatus;
       bool isAutoApproved = !requiresApproval;
-      String pendingLabel = requiresApproval 
-          ? (isThreeLevel ? 'اعتماد مشرف الجودة' : 'اعتماد مدير الجودة') 
-          : '';
+      String pendingLabel =
+          requiresApproval
+              ? (isThreeLevel ? 'اعتماد مشرف الجودة' : 'اعتماد مدير الجودة')
+              : '';
       int currentStepOrder = 1;
 
       // Prepare Factory & Shift info
       final currentUser = UserSessionService.to.currentUser.value;
       final int userBranchId = currentUser?.branchId ?? 1;
-      final String userBranchName = userBranchId == 2
-          ? 'مصنع سنحان'
-          : 'مصنع أرتل';
-      final activeShift = await FactoryShiftsService.instance.getActiveShiftNow(userBranchId);
+      final String userBranchName =
+          userBranchId == 2 ? 'مصنع سنحان' : 'مصنع أرتل';
+      final activeShift = await FactoryShiftsService.instance.getActiveShiftNow(
+        userBranchId,
+      );
       final String activeShiftName = activeShift?.name ?? 'الوردية الأولى';
 
-      final String recordClientUuid = existingRecord.value?.clientUuid ?? _generateClientUuid();
+      final String recordClientUuid =
+          existingRecord.value?.clientUuid ?? _generateClientUuid();
       // توليد المعرف المحلي السالب قبل إرسال الطلب حتى يُسجّل في SyncQueue بنفس المعرف
       final int initialRecordId =
           existingRecord.value?.id ?? -DateTime.now().millisecondsSinceEpoch;
@@ -777,37 +874,40 @@ class DynamicReportFormController extends GetxController {
       );
 
       final int? previousLocalId = existingRecord.value?.id;
-      int savedId = await DynamicReportsApiService.to.saveRecord(recordWithDataJson, values);
-      final bool isQueuedOffline = savedId <= 0;
-      final recordToCache = savedId > 0
-          ? recordWithDataJson.copyWith(id: savedId)
-          : (recordWithDataJson.id != null && recordWithDataJson.id! < 0
-              ? recordWithDataJson
-              : recordWithDataJson.copyWith(id: -DateTime.now().millisecondsSinceEpoch));
-      final localSavedId = await DatabaseHelper.instance.saveDynamicReportRecordLocal(
-        recordToCache,
+      final localInitial = (recordWithDataJson.id != null && recordWithDataJson.id! != 0)
+          ? recordWithDataJson
+          : recordWithDataJson.copyWith(id: -DateTime.now().millisecondsSinceEpoch);
+      final int localSavedId = await DatabaseHelper.instance.saveDynamicReportRecordLocal(
+        localInitial,
         values,
         previousLocalId: previousLocalId,
       );
-      if (savedId <= 0) {
-        savedId = localSavedId;
-      }
+      int savedId = await DynamicReportsApiService.to.saveRecord(
+        localInitial.copyWith(id: localSavedId),
+        values,
+        localFirst: true,
+      );
+      if (savedId == 0) savedId = localSavedId;
+      final bool isQueuedOffline = savedId <= 0;
 
       // تسجيل عملية الاعتماد في سجل التدقيق
       // Note: Auditing is now handled server-side by the SQL Server API.
 
-      if (Get.isRegistered<NotificationService>() && !isAutoApproved && !isQueuedOffline) {
+      if (Get.isRegistered<NotificationService>() &&
+          !isAutoApproved &&
+          !isQueuedOffline) {
         final actionWord = isEditMode.value ? 'إعادة إرسال' : 'إرسال';
         await NotificationService.to.sendNotification(
           title: 'تقرير ديناميكي بانتظار $pendingLabel',
-          body: 'تم $actionWord تقرير (${report.value?.name ?? "جديد"}) سجل (#$savedId) من قِبل ($userName) وهو بانتظار الاعتماد.',
+          body:
+              'تم $actionWord تقرير (${report.value?.name ?? "جديد"}) سجل (#$savedId) من قِبل ($userName) وهو بانتظار الاعتماد.',
           reportId: savedId,
           reportCategory: 'Dynamic Report',
           targetRole: isThreeLevel ? 'QualitySupervisor' : 'QualityManager',
           branchId: recordWithDataJson.branchId,
         );
       }
-      
+
       if (!isDirectRecordEntry.value) {
         await loadDrafts();
         isFormOpen.value = false;
@@ -821,10 +921,16 @@ class DynamicReportFormController extends GetxController {
             : (!isAutoApproved
                 ? 'تم إرسال التقرير بنجاح وهو الآن بانتظار $pendingLabel'
                 : 'تم حفظ التقرير واعتماده بنجاح'),
-        backgroundColor: isQueuedOffline ? Colors.blue.shade700 : Colors.green.shade700,
+        backgroundColor:
+            isQueuedOffline ? Colors.blue.shade700 : Colors.green.shade700,
         colorText: Colors.white,
         snackPosition: SnackPosition.TOP,
-        icon: Icon(isQueuedOffline ? Icons.cloud_off_rounded : Icons.check_circle_rounded, color: Colors.white),
+        icon: Icon(
+          isQueuedOffline
+              ? Icons.cloud_off_rounded
+              : Icons.check_circle_rounded,
+          color: Colors.white,
+        ),
       );
     } catch (e) {
       Get.snackbar('خطأ', 'حدث خطأ أثناء الحفظ: $e');
@@ -841,4 +947,3 @@ class DynamicReportFormController extends GetxController {
     super.onClose();
   }
 }
-

@@ -6,9 +6,11 @@ import '../constants/approval_status.dart';
 import '../controllers/dynamic_report_records_controller.dart';
 import '../models/dynamic_report_models.dart';
 import '../routes/app_routes.dart';
+import '../services/sync/sync_manager.dart';
 import '../services/user_session_service.dart';
 import '../utils/dynamic_report_pdf_generator.dart';
 import '../widgets/branch_filter_selector.dart';
+import '../widgets/offline_entry_only_banner.dart';
 import '../widgets/sync_status_indicator.dart';
 import '../widgets/ds/ds.dart';
 import 'dynamic_report_display_view.dart';
@@ -42,7 +44,11 @@ class DynamicReportRecordsView extends StatelessWidget {
           elevation: 1,
           actions: [
             Obx(() {
-              if (controller.records.isEmpty || !UserSessionService.to.canExportPdf) {
+              if (controller.records.isEmpty ||
+                  !UserSessionService.to.canPrintDynamicReport(
+                    controller.reportId,
+                    controller.report?.categoryId,
+                  )) {
                 return const SizedBox.shrink();
               }
               return IconButton(
@@ -168,6 +174,7 @@ class DynamicReportRecordsView extends StatelessWidget {
                 ),
               );
             }),
+            const OfflineEntryOnlyBanner(),
             Expanded(
               child: Obx(() {
                 if (controller.isLoading.value) {
@@ -175,19 +182,24 @@ class DynamicReportRecordsView extends StatelessWidget {
                 }
 
                 final displayRecords = controller.filteredRecords;
+                final isOffline = Get.isRegistered<SyncManager>() && !SyncManager.to.isOnline.value;
 
                 if (displayRecords.isEmpty) {
                   return Center(
                     child: Padding(
                       padding: const EdgeInsets.all(32),
                       child: AppEmptyState(
-                        icon: Icons.assignment_outlined,
-                        title: controller.searchQuery.value.isNotEmpty
-                            ? 'لا توجد نتائج مطابقة'
-                            : 'لا توجد سجلات بعد',
-                        message: controller.searchQuery.value.isNotEmpty
-                            ? 'لم نتمكن من إيجاد سجلات تطابق "${controller.searchQuery.value}"'
-                            : 'لم يتم إدخال أي سجلات لهذا التقرير بعد',
+                        icon: isOffline ? Icons.cloud_off_rounded : Icons.assignment_outlined,
+                        title: isOffline
+                            ? 'استعراض التقارير السابقة يتطلب اتصالاً بالإنترنت'
+                            : (controller.searchQuery.value.isNotEmpty
+                                ? 'لا توجد نتائج مطابقة'
+                                : 'لا توجد سجلات بعد'),
+                        message: isOffline
+                            ? 'يمكنك تعبئة وإدخال تقرير جديد الآن عبر زر (+) أدناه، وسيتم رفعه تلقائياً عند عودة الإنترنت.'
+                            : (controller.searchQuery.value.isNotEmpty
+                                ? 'لم نتمكن من إيجاد سجلات تطابق "${controller.searchQuery.value}"'
+                                : 'لم يتم إدخال أي سجلات لهذا التقرير بعد'),
                       ),
                     ),
                   );

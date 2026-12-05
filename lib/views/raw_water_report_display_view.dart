@@ -35,7 +35,7 @@ class RawWaterReportDisplayView extends StatelessWidget {
       title: 'تقرير فحص المياه الخام',
       actions: [
         const NotificationBell(),
-        if (UserSessionService.to.canExportPdf)
+        if (UserSessionService.to.canPrintRawWater)
           IconButton(
             icon: const Icon(Icons.print_outlined),
             tooltip: 'طباعة / تصدير PDF',
@@ -440,7 +440,7 @@ class RawWaterReportDisplayView extends StatelessWidget {
               ),
             ],
           ),
-          if (UserSessionService.to.canExportPdf)
+          if (UserSessionService.to.canPrintRawWater)
             ElevatedButton.icon(
               onPressed: controller.printReport,
               icon: const Icon(Icons.print, size: 18),
