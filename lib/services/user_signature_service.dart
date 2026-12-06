@@ -199,37 +199,20 @@ class UserSignatureService {
         .replaceAll(RegExp(r'^(دكتور|د\.?|أستاذ|أ\.?|مهندس|م\.?|المهندس|الدكتور|الأستاذ)\s+', caseSensitive: false), '')
         .trim();
 
-    // مطابقة مباشرة للشخصيات القيادية المعتمدة لحل الالتباس بين مدراء الفروع والأدوار
-    if (effectiveName.contains('العمري') || strippedOfTitles.contains('العمري')) {
-      effectiveName = 'د. خالد العمري';
-      userId ??= 6;
-    } else if (effectiveName.contains('الحاج') || strippedOfTitles.contains('الحاج')) {
-      effectiveName = 'أ. محمد الحاج';
-      userId ??= 5;
-    } else if (effectiveName.contains('حمود يسر') || strippedOfTitles.contains('حمود يسر')) {
-      effectiveName = 'أ. حمود يسر';
-      userId ??= 3;
-    } else if (effectiveName.contains('مراد') || strippedOfTitles.contains('مراد') || effectiveName.contains('نبيل')) {
-      effectiveName = 'نبيل مراد';
-      userId ??= 4;
-    } else if (effectiveName.contains('مازن') || strippedOfTitles.contains('مازن') || effectiveName.contains('الجلال')) {
-      effectiveName = 'أ. مازن الجلال';
-    }
-
     const usernameMap = {
-      'basheer_fs': 'م. بشير القدسي',
-      'salah': 'م. صلاح الجابري',
-      'osama': 'م. أسامة الشجاع',
-      'mohammed_r': 'م. محمد الرجامي',
-      'amjad_fs': 'م. أمجد الخدشي',
-      'ali': 'علي محمد',
-      'sam': 'د/سام',
-      'mohm': 'محمد احمد',
-      'qm': 'أ. حمود يسر',
-      'nabil': 'نبيل مراد',
-      'gm2': 'أ. محمد الحاج',
-      'gm': 'د. خالد العمري',
-      'gmanager': 'أ. مازن الجلال',
+      'basheer_fs': 'مهندس سلامة الغذاء',
+      'salah': 'أخصائي الجودة',
+      'osama': 'أخصائي الجودة',
+      'mohammed_r': 'أخصائي الجودة',
+      'amjad_fs': 'مهندس سلامة الغذاء',
+      'ali': 'أخصائي الجودة',
+      'sam': 'أخصائي الجودة',
+      'mohm': 'أخصائي الجودة',
+      'qm': 'مدير الجودة',
+      'nabil': 'مهندس توكيد الجودة',
+      'gm2': 'مدير المصنع',
+      'gm': 'مدير المصنع',
+      'gmanager': 'المدير العام',
       'admin': 'مسؤول النظام (المدير التقني)',
     };
     if (usernameMap.containsKey(effectiveName.toLowerCase())) {

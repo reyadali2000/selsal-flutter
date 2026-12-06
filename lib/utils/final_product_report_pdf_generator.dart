@@ -51,7 +51,7 @@ class FinalProductReportPdfGenerator {
     final sigService = UserSignatureService.instance;
     inspectorSignatureBytes ??= await sigService.getSignatureBytesForUser(
       branchId: log.branchId,
-      userName: log.sampleTaker?.isNotEmpty == true ? log.sampleTaker! : 'صلاح الجابري',
+      userName: log.sampleTaker?.isNotEmpty == true ? log.sampleTaker! : 'أخصائي الجودة',
       userPosition: 'منفذ الفحص / أخصائي جودة',
     );
     if (qsSignatureBytes == null && qsApprovedBy != null && qsApprovedBy.isNotEmpty) {
@@ -64,7 +64,7 @@ class FinalProductReportPdfGenerator {
     if (qmSignatureBytes == null && (log.qmApprovedBy?.isNotEmpty == true || log.approvalStatus == 'Closed')) {
       qmSignatureBytes = await sigService.getSignatureBytesForUser(
         branchId: log.branchId,
-        userName: log.qmApprovedBy?.isNotEmpty == true ? log.qmApprovedBy! : 'حمود يسر',
+        userName: log.qmApprovedBy?.isNotEmpty == true ? log.qmApprovedBy! : 'مدير الجودة',
         userPosition: 'مدير الجودة',
       );
     }
@@ -75,7 +75,7 @@ class FinalProductReportPdfGenerator {
             ? log.gmDecisionBy!
             : (log.gmApprovedBy?.isNotEmpty == true
                 ? log.gmApprovedBy!
-                : (log.branchId == 2 ? 'محمد الحاج' : 'خالد العمري')),
+                : 'مدير المصنع'),
         userPosition: 'مدير المصنع',
       );
     }
@@ -83,7 +83,7 @@ class FinalProductReportPdfGenerator {
     if (microQmSignatureBytes == null && (log.microQmApprovedBy?.isNotEmpty == true || log.approvalStatus == 'Closed')) {
       microQmSignatureBytes = await sigService.getSignatureBytesForUser(
         branchId: log.branchId,
-        userName: log.microQmApprovedBy?.isNotEmpty == true ? log.microQmApprovedBy! : 'حمود يسر',
+        userName: log.microQmApprovedBy?.isNotEmpty == true ? log.microQmApprovedBy! : 'مدير الجودة',
         userPosition: 'مدير الجودة',
       );
     }
@@ -92,7 +92,7 @@ class FinalProductReportPdfGenerator {
         branchId: log.branchId,
         userName: log.microGmApprovedBy?.isNotEmpty == true
             ? log.microGmApprovedBy!
-            : (log.branchId == 2 ? 'محمد الحاج' : 'خالد العمري'),
+            : 'مدير المصنع',
         userPosition: 'مدير المصنع',
       );
     }
@@ -372,7 +372,7 @@ class FinalProductReportPdfGenerator {
               ],
             ),
             _buildTableRow2Col('الكمية المنتجة', log.producedQuantity ?? '5000 كرتون', ttf, ttfBold),
-            _buildTableRow2Col('اسم آخذ العينة', log.sampleTaker ?? 'صلاح الجابري', ttf, ttfBold),
+            _buildTableRow2Col('اسم آخذ العينة', log.sampleTaker ?? 'أخصائي الجودة', ttf, ttfBold),
           ],
         ),
       ],
@@ -673,7 +673,7 @@ class FinalProductReportPdfGenerator {
     Uint8List? gmSignatureBytes,
     Uint8List? rejectedSignatureBytes,
   }) {
-    String sampleTakerName = log.sampleTaker ?? 'صلاح الجابري';
+    String sampleTakerName = log.sampleTaker ?? 'أخصائي الجودة';
     final isClosed = log.approvalStatus == 'Closed';
     final isQsRejected = (!isMicro && ApprovalStatus.isMicroRejected(log.approvalStatus))
         ? false
@@ -705,8 +705,8 @@ class FinalProductReportPdfGenerator {
         : (qsApprovedBy ?? (isQsDone ? 'مشرف الجودة' : '________________'));
 
     String qmName = isClosed
-        ? (log.qmApprovedBy ?? log.microQmApprovedBy ?? 'حمود يسر')
-        : (log.qmApprovedBy ?? (isQmDone ? 'حمود يسر' : '________________'));
+        ? (log.qmApprovedBy ?? log.microQmApprovedBy ?? 'مدير الجودة')
+        : (log.qmApprovedBy ?? (isQmDone ? 'مدير الجودة' : '________________'));
 
     if (!isClosed && isQmRejected) {
       qmName = log.rejectedBy ?? 'مدير الجودة';
@@ -719,7 +719,7 @@ class FinalProductReportPdfGenerator {
       sampleTakerName = log.microEnteredBy ?? sampleTakerName;
       isQmDone = log.approvalStatus == 'Approved' || isClosed;
       if (!isClosed) {
-        qmName = isQmRejected ? (log.rejectedBy ?? 'مدير الجودة') : (log.microQmApprovedBy ?? (isQmDone ? 'حمود يسر' : '________________'));
+        qmName = isQmRejected ? (log.rejectedBy ?? 'مدير الجودة') : (log.microQmApprovedBy ?? (isQmDone ? 'مدير الجودة' : '________________'));
       }
       effectiveQmDate = log.microQmApprovedAt ?? log.qmApprovedAt;
       entryDate = log.microEnteredAt != null ? DynamicReportPdfGenerator.formatArabicDate(log.microEnteredAt!) : entryDate;

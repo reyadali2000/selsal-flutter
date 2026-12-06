@@ -1609,7 +1609,7 @@ class FinalProductEntryPage extends StatelessWidget {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      'التاريخ: ${DateFormat('yyyy-MM-dd HH:mm').format(log.createdAt)} | المنفذ: ${log.sampleTaker ?? "صلاح الجابري"}',
+                                      'التاريخ: ${DateFormat('yyyy-MM-dd HH:mm').format(log.createdAt)} | المنفذ: ${log.sampleTaker ?? "أخصائي الجودة"}',
                                       style: TextStyle(fontFamily: 'Tajawal', fontSize: 12, color: Colors.grey.shade600),
                                       maxLines: 2,
                                       overflow: TextOverflow.ellipsis,

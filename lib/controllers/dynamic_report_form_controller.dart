@@ -623,7 +623,7 @@ class DynamicReportFormController extends GetxController {
         name.toLowerCase() == 'current_user' ||
         name.toLowerCase() == 'current user' ||
         name.toLowerCase() == 'currentuser') {
-      return 'صلاح الجابري (مهندس الجودة)';
+      return 'أخصائي الجودة';
     }
     return DynamicReportRecord.sanitizeCreatorName(name);
   }

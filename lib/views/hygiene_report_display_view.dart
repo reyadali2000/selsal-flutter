@@ -434,12 +434,12 @@ class HygieneReportDisplayView extends StatelessWidget {
 
     final rawQmName = controller.qmApprovedBy.value ??
         ((isQmCorrective || status == 'Approved' || status == 'Pending_GM' || wasQmApproved)
-            ? (controller.rejectedBy.value ?? 'أ. حمود يسر')
+            ? (controller.rejectedBy.value ?? 'مدير الجودة')
             : '________________');
     final qmName = isQmRejected ? (controller.rejectedBy.value ?? 'مدير الجودة') : rawQmName;
 
     final rawGmName = controller.gmApprovedBy.value ??
-        ((status == 'Approved' || status == 'Closed') ? (controller.gmDecisionBy.value ?? 'خالد العمري') : '________________');
+        ((status == 'Approved' || status == 'Closed') ? (controller.gmDecisionBy.value ?? 'مدير المصنع') : '________________');
     final gmName = isGmRejected ? (controller.gmDecisionBy.value ?? controller.rejectedBy.value ?? 'مدير المصنع') : rawGmName;
 
     final qmDate = controller.qmApprovedAt.value != null
@@ -708,13 +708,13 @@ class HygieneReportDisplayView extends StatelessWidget {
       case 'Pending_QM':
         bannerColor = const Color(0xFFE65100); // Orange
         statusTitle = 'بانتظار اعتماد مدير الجودة (Pending QM)';
-        statusSubtitle = 'تم اعتماد التقرير من مشرف الجودة وهو بانتظار الاعتماد النهائي لمدير الجودة (حمود يسر).';
+        statusSubtitle = 'تم اعتماد التقرير من مشرف الجودة وهو بانتظار الاعتماد النهائي لمدير الجودة.';
         statusIcon = Icons.hourglass_top_rounded;
         break;
       case 'Pending_GM':
         bannerColor = const Color(0xFF6A1B9A); // Purple
         statusTitle = 'بانتظار اعتماد مدير المصنع (Pending GM)';
-        statusSubtitle = 'تم اعتماد التقرير من مدير الجودة وبانتظار الاعتماد النهائي لمدير المصنع (خالد العمري).';
+        statusSubtitle = 'تم اعتماد التقرير من مدير الجودة وبانتظار الاعتماد النهائي لمدير المصنع.';
         statusIcon = Icons.verified_user;
         break;
       case 'Approved':
@@ -930,8 +930,8 @@ class HygieneReportDisplayView extends StatelessWidget {
                   child: _buildSignatureBoxUI(
                     roleTitle: isClosed ? 'اعتماد مدير الجودة (إغلاق الإجراء)' : 'اعتماد مدير الجودة',
                     signerName: isQmRejected
-                        ? (controller.rejectedBy.value ?? controller.qmApprovedBy.value ?? 'أ. حمود يسر (مدير الجودة)')
-                        : controller.qmApprovedBy.value ?? (isQmDone ? 'حمود يسر (مدير الجودة)' : 'بانتظار الاعتماد'),
+                        ? (controller.rejectedBy.value ?? controller.qmApprovedBy.value ?? 'مدير الجودة')
+                        : controller.qmApprovedBy.value ?? (isQmDone ? 'مدير الجودة' : 'بانتظار الاعتماد'),
                     dateStr: qmDate,
                     isApproved: isQmDone,
                     isRejected: isQmRejected || (isQmCorrective && !isClosed),

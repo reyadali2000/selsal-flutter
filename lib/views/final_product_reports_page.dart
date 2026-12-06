@@ -489,7 +489,7 @@ class _FinalProductReportsPageState extends State<FinalProductReportsPage> {
                 Icon(Icons.person_outline, size: 14, color: Colors.grey.shade600),
                 const SizedBox(width: 4),
                 Text(
-                  'المنفذ: ${report.sampleTaker ?? "صلاح الجابري"}',
+                  'المنفذ: ${report.sampleTaker ?? "أخصائي الجودة"}',
                   style: TextStyle(fontFamily: 'Tajawal', fontSize: 11, color: Colors.grey.shade600),
                 ),
                 const Spacer(),

@@ -31,7 +31,7 @@ class UserSessionService extends GetxService {
 
   // الدور واسم المستخدم المتوافق مع شاشات التطبيق الحالية
   final currentRole = UserRole.qualitySpecialist.obs;
-  final currentUserName = 'صلاح الجابري (مهندس الجودة)'.obs;
+  final currentUserName = 'أخصائي الجودة'.obs;
   final isLoggedIn = false.obs;
 
   // ─── فلتر المصنع للأدوار العليا ───────────────────────────────────────────
@@ -65,11 +65,11 @@ class UserSessionService extends GetxService {
 
   final Map<UserRole, String> defaultNames = {
     UserRole.admin: 'مسؤول النظام (المدير التقني)',
-    UserRole.generalManager: 'أ. مازن الجلال',
-    UserRole.qualitySpecialist: 'صلاح الجابري',
+    UserRole.generalManager: 'المدير العام',
+    UserRole.qualitySpecialist: 'أخصائي الجودة',
     UserRole.qualitySupervisor: 'مشرف الجودة',
-    UserRole.qualityManager: 'أ. حمود يسر',
-    UserRole.factoryManager: 'خالد العمري',
+    UserRole.qualityManager: 'مدير الجودة',
+    UserRole.factoryManager: 'مدير المصنع',
     UserRole.foodSafetyEngineer: 'مهندس سلامة الغذاء',
   };
 
@@ -207,7 +207,7 @@ class UserSessionService extends GetxService {
     currentUser.value = null;
     isLoggedIn.value = false;
     currentRole.value = UserRole.qualitySpecialist;
-    currentUserName.value = 'صلاح الجابري (مهندس الجودة)';
+    currentUserName.value = 'أخصائي الجودة';
     activeBranchFilter.value = null; // إعادة ضبط فلتر المصنع
 
     if (Get.isRegistered<ApiClient>()) {

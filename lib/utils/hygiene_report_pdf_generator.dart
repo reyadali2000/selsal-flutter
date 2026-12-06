@@ -524,8 +524,8 @@ class HygieneReportPdfGenerator {
         : (qsApprovedBy ?? (qsSigned ? 'مشرف الجودة' : '________________'));
 
     final qmName = isQmRejected
-        ? (rejectedBy ?? qmApprovedBy ?? 'حمود يسر')
-        : (qmApprovedBy ?? (qmSigned ? 'حمود يسر' : '________________'));
+        ? (rejectedBy ?? qmApprovedBy ?? 'مدير الجودة')
+        : (qmApprovedBy ?? (qmSigned ? 'مدير الجودة' : '________________'));
 
     final qsDateStr = qsApprovedAt != null
         ? ArabicPdfService.formatArabicDate(qsApprovedAt)

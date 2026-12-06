@@ -275,19 +275,19 @@ class WorkersCommitmentPdfGenerator {
         children: [
           _buildSignatureBox(
             title: 'إعداد / مفتش الجودة والسلامة',
-            name: supervisorName ?? 'صلاح الجابري',
+            name: supervisorName ?? 'أخصائي الجودة',
             fontBold: fontBold,
             font: font,
           ),
           _buildSignatureBox(
             title: 'مراجعة / مدير توكيد الجودة',
-            name: 'حمود يسر',
+            name: 'مدير الجودة',
             fontBold: fontBold,
             font: font,
           ),
           _buildSignatureBox(
             title: 'اعتماد / مدير المصنع',
-            name: 'خالد العمري',
+            name: 'مدير المصنع',
             fontBold: fontBold,
             font: font,
           ),

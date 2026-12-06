@@ -186,13 +186,13 @@ class FinalProductReportDisplayView extends StatelessWidget {
       case 'Pending_QM':
         bannerColor = const Color(0xFFE65100); // Orange
         statusTitle = 'بانتظار اعتماد مدير الجودة (Pending QM)';
-        statusSubtitle = 'تم اعتماد التقرير من مشرف الجودة وهو بانتظار الاعتماد النهائي لمدير الجودة (حمود يسر).';
+        statusSubtitle = 'تم اعتماد التقرير من مشرف الجودة وهو بانتظار الاعتماد النهائي لمدير الجودة.';
         statusIcon = Icons.hourglass_top_rounded;
         break;
       case 'Pending_GM':
         bannerColor = const Color(0xFF6A1B9A); // Purple
         statusTitle = 'بانتظار اعتماد مدير المصنع (Pending GM)';
-        statusSubtitle = 'تم اعتماد التقرير من مدير الجودة وبانتظار الاعتماد النهائي لمدير المصنع (خالد العمري).';
+        statusSubtitle = 'تم اعتماد التقرير من مدير الجودة وبانتظار الاعتماد النهائي لمدير المصنع.';
         statusIcon = Icons.verified_user;
         break;
       case 'Approved':
@@ -952,7 +952,7 @@ class FinalProductReportDisplayView extends StatelessWidget {
               ],
             ),
             _buildTableRow('الكمية المنتجة', log.producedQuantity ?? '5000 كرتون'),
-            _buildTableRow('اسم آخذ العينة', log.sampleTaker ?? 'صلاح الجابري'),
+            _buildTableRow('اسم آخذ العينة', log.sampleTaker ?? 'أخصائي الجودة'),
           ],
         ),
       ],
@@ -1288,7 +1288,7 @@ class FinalProductReportDisplayView extends StatelessWidget {
               Expanded(
                 child: _buildSignatureBoxUI(
                   roleTitle: 'منفذ الفحص / إعداد',
-                  signerName: curLog.sampleTaker ?? 'صلاح الجابري',
+                  signerName: curLog.sampleTaker ?? 'أخصائي الجودة',
                   dateStr: DynamicReportPdfGenerator.formatArabicDate(curLog.createdAt),
                   isApproved: true,
                   signatureBytes: controller.inspectorSignatureBytes.value,
@@ -1319,7 +1319,7 @@ class FinalProductReportDisplayView extends StatelessWidget {
                       : 'اعتماد مدير الجودة',
                   signerName: isQmRejected
                       ? (curLog.rejectedBy ?? 'مدير الجودة')
-                      : effectiveQmName ?? (isQmDone ? 'حمود يسر (مدير الجودة)' : 'بانتظار الاعتماد'),
+                      : effectiveQmName ?? (isQmDone ? 'مدير الجودة' : 'بانتظار الاعتماد'),
                   dateStr: isClosed
                       ? (effectiveQmDate != null ? DynamicReportPdfGenerator.formatArabicDate(effectiveQmDate) : 'معتمد بعد إجراء تصحيحي')
                       : (effectiveQmDate != null
@@ -1496,7 +1496,7 @@ class FinalProductReportDisplayView extends StatelessWidget {
   Widget _buildSignaturesTable(WaterQualityLog log) {
     return Obx(() {
       final curLog = controller.currentLog.value ?? log;
-      final sampleTakerName = curLog.sampleTaker ?? 'صلاح الجابري';
+      final sampleTakerName = curLog.sampleTaker ?? 'أخصائي الجودة';
       final isClosed = curLog.approvalStatus == 'Closed';
       final hasQs = (controller.qsApprovedBy.value ?? '').isNotEmpty;
       final isQsRejected = !isClosed &&
@@ -1533,7 +1533,7 @@ class FinalProductReportDisplayView extends StatelessWidget {
           : (isQsDone ? 'معتمد' : (isQsRejected ? 'مرفوض' : '  /  / 2026م'));
       final qsSig = isQsRejected ? '[مرفوض]' : (isQsDone ? '[معتمد إلكترونياً]' : 'بانتظار الاعتماد');
 
-      final rawQmName = curLog.microQmApprovedBy ?? curLog.qmApprovedBy ?? (isQmDone ? 'حمود يسر' : '________________');
+      final rawQmName = curLog.microQmApprovedBy ?? curLog.qmApprovedBy ?? (isQmDone ? 'مدير الجودة' : '________________');
       final qmName = isQmRejected ? (curLog.rejectedBy ?? 'مدير الجودة') : rawQmName;
       final effectiveQmDate = curLog.microQmApprovedAt ?? curLog.qmApprovedAt;
       final qmDate = effectiveQmDate != null

@@ -1274,7 +1274,7 @@ class RawWaterReportDisplayView extends StatelessWidget {
                       : 'اعتماد مدير الجودة',
                   signerName: isQmRejected && !isClosed
                       ? (log.rejectedBy ?? 'مدير الجودة')
-                      : effectiveQmName ?? (isQmDone ? 'حمود يسر (مدير الجودة)' : 'بانتظار الاعتماد'),
+                      : effectiveQmName ?? (isQmDone ? 'مدير الجودة' : 'بانتظار الاعتماد'),
                   dateStr: isClosed
                       ? (effectiveQmDate != null ? DynamicReportPdfGenerator.formatArabicDate(effectiveQmDate) : 'معتمد بعد إجراء تصحيحي')
                       : (effectiveQmDate != null
@@ -1485,7 +1485,7 @@ class RawWaterReportDisplayView extends StatelessWidget {
         ? DynamicReportPdfGenerator.formatArabicDate(controller.qsApprovedAt.value)
         : '';
 
-    final rawQmName = log.microQmApprovedBy ?? log.qmApprovedBy ?? (isQmDone ? 'حمود يسر' : '');
+    final rawQmName = log.microQmApprovedBy ?? log.qmApprovedBy ?? (isQmDone ? 'مدير الجودة' : '');
     final qmName = (isQmRejected && !isClosed) ? (log.rejectedBy ?? 'مدير الجودة') : rawQmName;
     final qmDateRaw = log.microQmApprovedAt ?? log.qmApprovedAt;
     final qmDate = qmDateRaw != null ? DynamicReportPdfGenerator.formatArabicDate(qmDateRaw) : '';

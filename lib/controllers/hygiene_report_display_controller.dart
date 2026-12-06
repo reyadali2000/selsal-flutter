@@ -525,7 +525,7 @@ class HygieneReportDisplayController extends GetxController {
 
     final qmName = session.currentUserName.value.isNotEmpty
         ? session.currentUserName.value
-        : 'حمود يسر';
+        : 'مدير الجودة';
 
     try {
       if (Get.isRegistered<HygieneApiService>()) {
@@ -620,7 +620,7 @@ class HygieneReportDisplayController extends GetxController {
 
     final gmName = session.currentUserName.value.isNotEmpty
         ? session.currentUserName.value
-        : 'خالد العمري';
+        : 'مدير المصنع';
 
     try {
       if (Get.isRegistered<HygieneApiService>()) {

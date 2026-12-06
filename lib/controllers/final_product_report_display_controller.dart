@@ -264,7 +264,7 @@ class FinalProductReportDisplayController extends GetxController {
       final inspName =
           curLog.sampleTaker?.isNotEmpty == true
               ? curLog.sampleTaker!
-              : 'صلاح الجابري';
+              : 'أخصائي الجودة';
 
       final session =
           Get.isRegistered<UserSessionService>() ? UserSessionService.to : null;
@@ -592,7 +592,7 @@ class FinalProductReportDisplayController extends GetxController {
     final qmName =
         session.currentUserName.value.isNotEmpty
             ? session.currentUserName.value
-            : 'حمود يسر';
+            : 'مدير الجودة';
 
     try {
       final qmFull = '$qmName (مدير الجودة)';
@@ -1011,7 +1011,7 @@ class FinalProductReportDisplayController extends GetxController {
     final qmName =
         session.currentUserName.value.isNotEmpty
             ? session.currentUserName.value
-            : 'حمود يسر';
+            : 'مدير الجودة';
 
     try {
       final qmFull = '$qmName (مدير الجودة)';

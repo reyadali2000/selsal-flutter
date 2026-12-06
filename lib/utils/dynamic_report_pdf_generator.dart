@@ -373,7 +373,7 @@ class DynamicReportPdfGenerator {
       try {
         effectiveQmSignature = await UserSignatureService.instance.getSignatureBytesForUser(
           branchId: record.branchId,
-          userName: record.qmApprovedBy ?? 'حمود يسر',
+          userName: record.qmApprovedBy ?? 'مدير الجودة',
           userPosition: 'مدير توكيد ورقابة الجودة',
         );
       } catch (_) {}
@@ -382,7 +382,7 @@ class DynamicReportPdfGenerator {
       try {
         effectiveGmSignature = await UserSignatureService.instance.getSignatureBytesForUser(
           branchId: record.branchId,
-          userName: record.gmApprovedBy ?? (record.branchId == 2 ? 'محمد الحاج' : 'خالد العمري'),
+          userName: record.gmApprovedBy ?? 'مدير المصنع',
           userPosition: 'مدير مصنع وادي العين',
         );
       } catch (_) {}
@@ -1804,7 +1804,7 @@ static pw.Widget _buildHeader(pw.MemoryImage? logoImage, pw.Font ttf, pw.Font tt
     
     final gmName = isGmRejected
         ? (record.gmDecisionBy ?? record.rejectedBy ?? 'مدير المصنع')
-        : (record.gmDecisionBy ?? record.gmApprovedBy ?? (isGmDone ? 'د. خالد العمري (مدير المصنع)' : '________________'));
+        : (record.gmDecisionBy ?? record.gmApprovedBy ?? (isGmDone ? 'مدير المصنع' : '________________'));
 
     final bool isThreeLevelQm = report.approvalType == 'three_level_qm';
     final bool endsAtQm = isSingleLevel || isThreeLevelQm;

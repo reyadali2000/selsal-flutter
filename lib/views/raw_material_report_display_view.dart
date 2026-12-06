@@ -803,10 +803,10 @@ class RawMaterialReportDisplayView extends StatelessWidget {
                           ? 'مراجعة مدير الجودة (إجراء تصحيحي)'
                           : (wasQmApproved ? 'اعتماد مدير الجودة (سابقاً)' : 'اعتماد مدير الجودة')),
                   signerName: isClosed
-                      ? (report.qmApprovedBy ?? 'أ. حمود يسر (مدير الجودة)')
+                      ? (report.qmApprovedBy ?? 'مدير الجودة')
                       : (isQmCorrective
-                          ? (report.rejectedBy ?? report.qmApprovedBy ?? 'أ. حمود يسر (مدير الجودة)')
-                          : (report.qmApprovedBy ?? (!isRejectorGm ? report.rejectedBy : null) ?? (isQmDone || wasQmApproved ? 'حمود يسر (مدير الجودة)' : 'بانتظار الاعتماد'))),
+                          ? (report.rejectedBy ?? report.qmApprovedBy ?? 'مدير الجودة')
+                          : (report.qmApprovedBy ?? (!isRejectorGm ? report.rejectedBy : null) ?? (isQmDone || wasQmApproved ? 'مدير الجودة' : 'بانتظار الاعتماد'))),
                   dateStr: qmDate,
                   isApproved: isQmDone && !isQmCorrective && !isClosed,
                   isRejected: (isQmRejected || wasQmRejected || isQmCorrective || (!isRejectorGm && report.rejectedBy != null)) && !isClosed,
@@ -824,7 +824,7 @@ class RawMaterialReportDisplayView extends StatelessWidget {
                   roleTitle: isClosed ? 'اعتماد مدير المصنع (بعد إجراء تصحيحي)' : 'اعتماد مدير المصنع',
                   signerName: isGmRejected && !isClosed
                       ? (report.gmDecisionBy ?? report.rejectedBy ?? 'مدير المصنع')
-                      : (report.gmDecisionBy ?? report.gmApprovedBy ?? (isGmDone || isClosed ? 'خالد العمري (مدير المصنع)' : 'بانتظار الاعتماد')),
+                      : (report.gmDecisionBy ?? report.gmApprovedBy ?? (isGmDone || isClosed ? 'مدير المصنع' : 'بانتظار الاعتماد')),
                   dateStr: gmDate,
                   isApproved: isGmDone || isClosed,
                   isRejected: isGmRejected && !isClosed,
@@ -1607,12 +1607,12 @@ class RawMaterialReportDisplayView extends StatelessWidget {
           ? 'مدير الجودة (معتمد سابقاً)'
           : (isQmCorrective ? 'مراجعة مدير الجودة (إجراء تصحيحي)' : (wasQmApproved ? 'اعتماد مدير الجودة (سابقاً)' : 'اعتماد مدير الجودة'));
       final qmName = isClosed
-          ? (report.qmApprovedBy ?? 'أ. حمود يسر (مدير الجودة)')
+          ? (report.qmApprovedBy ?? 'مدير الجودة')
           : (isQmCorrective
-              ? (report.rejectedBy ?? report.qmApprovedBy ?? 'أ. حمود يسر (مدير الجودة)')
+              ? (report.rejectedBy ?? report.qmApprovedBy ?? 'مدير الجودة')
               : (isQmRejected || wasQmRejected
                   ? (report.rejectedBy ?? 'مدير الجودة')
-                  : (report.qmApprovedBy ?? (!isRejectorGm ? report.rejectedBy : null) ?? (isQmDone || wasQmApproved ? 'حمود يسر (مدير الجودة)' : ''))));
+                  : (report.qmApprovedBy ?? (!isRejectorGm ? report.rejectedBy : null) ?? (isQmDone || wasQmApproved ? 'مدير الجودة' : ''))));
       final qmDateStr = isClosed
           ? (report.qmApprovedAt != null ? DynamicReportPdfGenerator.formatArabicDate(report.qmApprovedAt!) : 'معتمد سابقاً')
           : (isQmCorrective
@@ -1626,7 +1626,7 @@ class RawMaterialReportDisplayView extends StatelessWidget {
       final gmTitle = isClosed ? 'اعتماد مدير المصنع (بعد إجراء تصحيحي)' : 'اعتماد مدير المصنع';
       final gmName = isGmRejected && !isClosed
           ? (report.gmDecisionBy ?? report.rejectedBy ?? 'مدير المصنع')
-          : (report.gmDecisionBy ?? report.gmApprovedBy ?? (isGmDone ? 'خالد العمري (مدير المصنع)' : ''));
+          : (report.gmDecisionBy ?? report.gmApprovedBy ?? (isGmDone ? 'مدير المصنع' : ''));
       final gmDateStr = isClosed
           ? (report.gmDecisionAt != null
               ? DynamicReportPdfGenerator.formatArabicDate(report.gmDecisionAt!)

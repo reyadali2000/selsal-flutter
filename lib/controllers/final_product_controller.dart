@@ -30,7 +30,7 @@ class FinalProductController extends GetxController {
   var samplingLocation =
       'أثناء التشغيل'.obs; // بداية التشغيل, أثناء التشغيل, نهاية التشغيل
   final producedQuantityController = TextEditingController(text: '5000 كرتون');
-  final sampleTakerController = TextEditingController(text: 'صلاح الجابري');
+  final sampleTakerController = TextEditingController(text: 'أخصائي الجودة');
   final notesController = TextEditingController();
 
   // 2. Non-Compliance Actions
@@ -691,7 +691,7 @@ class FinalProductController extends GetxController {
 
     batchNumberController.text = log.batchNumber ?? '';
     notesController.text = log.generalNotes ?? '';
-    sampleTakerController.text = log.sampleTaker ?? 'صلاح الجابري';
+    sampleTakerController.text = log.sampleTaker ?? 'أخصائي الجودة';
     productNameController.text =
         (log.productName?.isNotEmpty == true)
             ? log.productName!
@@ -807,7 +807,7 @@ class FinalProductController extends GetxController {
     sampleTakerController.text =
         UserSessionService.to.currentUserName.value.isNotEmpty
             ? UserSessionService.to.currentUserName.value
-            : 'صلاح الجابري';
+            : 'أخصائي الجودة';
 
     for (var std in standards) {
       final pId = std.parameterId;

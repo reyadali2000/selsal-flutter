@@ -65,7 +65,7 @@ class RawMaterialReportPdfGenerator {
     final gmSignerName = report.gmDecisionBy ??
         report.gmApprovedBy ??
         (report.approvalStatus == 'Approved' || report.approvalStatus == 'Closed'
-            ? (report.branchId == 2 ? 'محمد الحاج' : 'خالد العمري')
+            ? 'مدير المصنع'
             : null);
     if (gmSignerName != null && gmSignerName.isNotEmpty) {
       gmSignatureBytes ??= await UserSignatureService.instance.getSignatureBytesForUser(
@@ -668,12 +668,12 @@ class RawMaterialReportPdfGenerator {
         ? 'مدير الجودة (معتمد سابقاً)'
         : (isQmCorrective ? 'مراجعة مدير الجودة (إجراء تصحيحي)' : (wasQmApproved ? 'اعتماد مدير الجودة (سابقاً)' : 'اعتماد مدير الجودة'));
     final qm = isClosed
-        ? (report.qmApprovedBy ?? 'أ. حمود يسر (مدير الجودة)')
+        ? (report.qmApprovedBy ?? 'مدير الجودة')
         : (isQmCorrective
-            ? (report.rejectedBy ?? report.qmApprovedBy ?? 'أ. حمود يسر (مدير الجودة)')
+            ? (report.rejectedBy ?? report.qmApprovedBy ?? 'مدير الجودة')
             : (isQmRejected || wasQmRejected
                 ? (report.rejectedBy ?? 'مدير الجودة')
-                : (report.qmApprovedBy ?? (!isRejectorGm ? report.rejectedBy : null) ?? (isQmDone || wasQmApproved ? 'حمود يسر (مدير الجودة)' : ''))));
+                : (report.qmApprovedBy ?? (!isRejectorGm ? report.rejectedBy : null) ?? (isQmDone || wasQmApproved ? 'مدير الجودة' : ''))));
     final qmDate = isClosed
         ? (report.qmApprovedAt != null ? DynamicReportPdfGenerator.formatArabicDate(report.qmApprovedAt!) : 'معتمد سابقاً')
         : (isQmCorrective
@@ -685,7 +685,7 @@ class RawMaterialReportPdfGenerator {
     final gmTitle = isClosed ? 'اعتماد مدير المصنع (بعد إجراء تصحيحي)' : 'اعتماد مدير المصنع';
     final gm = isGmRejected && !isClosed
         ? (report.gmDecisionBy ?? report.rejectedBy ?? 'مدير المصنع')
-        : (report.gmDecisionBy ?? report.gmApprovedBy ?? (isGmDone ? 'خالد العمري (مدير المصنع)' : ''));
+        : (report.gmDecisionBy ?? report.gmApprovedBy ?? (isGmDone ? 'مدير المصنع' : ''));
     final gmDate = isClosed
         ? (report.gmDecisionAt != null
             ? DynamicReportPdfGenerator.formatArabicDate(report.gmDecisionAt!)

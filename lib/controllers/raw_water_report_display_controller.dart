@@ -481,7 +481,7 @@ class RawWaterReportDisplayController extends GetxController {
     final qmName =
         session.currentUserName.value.isNotEmpty
             ? session.currentUserName.value
-            : 'حمود يسر (مدير الجودة)';
+            : 'مدير الجودة';
     final now = DateTime.now();
 
     try {
@@ -669,7 +669,7 @@ class RawWaterReportDisplayController extends GetxController {
     final gmName =
         session.currentUserName.value.isNotEmpty
             ? session.currentUserName.value
-            : 'خالد العمري (مدير المصنع)';
+            : 'مدير المصنع';
     final now = DateTime.now();
 
     try {
@@ -952,7 +952,7 @@ class RawWaterReportDisplayController extends GetxController {
     final qmName =
         session.currentUserName.value.isNotEmpty
             ? session.currentUserName.value
-            : 'حمود يسر (مدير الجودة)';
+            : 'مدير الجودة';
 
     try {
       isLoading.value = true;
@@ -1053,7 +1053,7 @@ class RawWaterReportDisplayController extends GetxController {
     final gmName =
         session.currentUserName.value.isNotEmpty
             ? session.currentUserName.value
-            : 'خالد العمري (مدير المصنع)';
+            : 'مدير المصنع';
 
     try {
       isLoading.value = true;

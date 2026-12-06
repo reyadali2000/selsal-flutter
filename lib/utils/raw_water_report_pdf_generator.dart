@@ -63,7 +63,7 @@ class RawWaterReportPdfGenerator {
     if (qmSignatureBytes == null && (log.qmApprovedBy?.isNotEmpty == true || log.approvalStatus == 'Closed')) {
       qmSignatureBytes = await sigService.getSignatureBytesForUser(
         branchId: log.branchId,
-        userName: log.qmApprovedBy?.isNotEmpty == true ? log.qmApprovedBy! : 'حمود يسر',
+        userName: log.qmApprovedBy?.isNotEmpty == true ? log.qmApprovedBy! : 'مدير الجودة',
         userPosition: 'مدير الجودة',
       );
     }
@@ -74,7 +74,7 @@ class RawWaterReportPdfGenerator {
             ? log.gmDecisionBy!
             : (log.gmApprovedBy?.isNotEmpty == true
                 ? log.gmApprovedBy!
-                : (log.branchId == 2 ? 'محمد الحاج' : 'خالد العمري')),
+                : 'مدير المصنع'),
         userPosition: 'مدير المصنع',
       );
     }
@@ -82,7 +82,7 @@ class RawWaterReportPdfGenerator {
     if (microQmSignatureBytes == null && (log.microQmApprovedBy?.isNotEmpty == true || log.approvalStatus == 'Closed')) {
       microQmSignatureBytes = await sigService.getSignatureBytesForUser(
         branchId: log.branchId,
-        userName: log.microQmApprovedBy?.isNotEmpty == true ? log.microQmApprovedBy! : 'حمود يسر',
+        userName: log.microQmApprovedBy?.isNotEmpty == true ? log.microQmApprovedBy! : 'مدير الجودة',
         userPosition: 'مدير الجودة',
       );
     }
@@ -91,7 +91,7 @@ class RawWaterReportPdfGenerator {
         branchId: log.branchId,
         userName: log.microGmApprovedBy?.isNotEmpty == true
             ? log.microGmApprovedBy!
-            : (log.branchId == 2 ? 'محمد الحاج' : 'خالد العمري'),
+            : 'مدير المصنع',
         userPosition: 'مدير المصنع',
       );
     }
@@ -606,7 +606,7 @@ class RawWaterReportPdfGenerator {
         ? (log.rejectedBy ?? 'مشرف الجودة')
         : (qsApprovedBy ?? (isQsDone ? 'مشرف الجودة' : ''));
     String qmName = isClosed
-        ? (log.qmApprovedBy ?? log.microQmApprovedBy ?? 'حمود يسر')
+        ? (log.qmApprovedBy ?? log.microQmApprovedBy ?? 'مدير الجودة')
         : (log.qmApprovedBy ?? '');
     DateTime inspectorDate = log.createdAt;
     DateTime? qmDate = log.qmApprovedAt;
@@ -620,7 +620,7 @@ class RawWaterReportPdfGenerator {
       qmDate = log.microQmApprovedAt ?? log.qmApprovedAt;
     } else {
       if (!isClosed) {
-        qmName = isQmRejected ? (log.rejectedBy ?? 'مدير الجودة') : (qmName.isNotEmpty ? qmName : (isQmDone ? 'حمود يسر' : ''));
+        qmName = isQmRejected ? (log.rejectedBy ?? 'مدير الجودة') : (qmName.isNotEmpty ? qmName : (isQmDone ? 'مدير الجودة' : ''));
       }
     }
 

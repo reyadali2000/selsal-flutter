@@ -130,7 +130,7 @@ class RawMaterialReportDisplayController extends GetxController {
             qmApprovedBy: rep.qmApprovedBy,
             status: rep.approvalStatus,
           );
-          final qmUser = rep.qmApprovedBy ?? (!isRejectorGm ? rep.rejectedBy : null) ?? (isClosed ? 'حمود يسر' : null);
+          final qmUser = rep.qmApprovedBy ?? (!isRejectorGm ? rep.rejectedBy : null) ?? (isClosed ? 'مدير الجودة' : null);
           if (qmUser != null && qmUser.isNotEmpty) {
             final isQmSession = sessionUserId != null &&
                 (qmUser == session?.formattedSignerName ||
@@ -321,7 +321,7 @@ class RawMaterialReportDisplayController extends GetxController {
       return;
     }
 
-    final qmName = session.currentUserName.value.isNotEmpty ? session.currentUserName.value : 'حمود يسر';
+    final qmName = session.currentUserName.value.isNotEmpty ? session.currentUserName.value : 'مدير الجودة';
 
     try {
       if (Get.isRegistered<RawMaterialsApiService>()) {
@@ -413,7 +413,7 @@ class RawMaterialReportDisplayController extends GetxController {
       return;
     }
 
-    final gmName = session.currentUserName.value.isNotEmpty ? session.currentUserName.value : 'خالد العمري';
+    final gmName = session.currentUserName.value.isNotEmpty ? session.currentUserName.value : 'مدير المصنع';
 
     try {
       if (Get.isRegistered<RawMaterialsApiService>()) {

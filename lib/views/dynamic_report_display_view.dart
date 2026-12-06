@@ -2092,7 +2092,7 @@ class DynamicReportDisplayView extends StatelessWidget {
                             : (record.gmDecisionBy ??
                                 record.gmApprovedBy ??
                                 (isGmDone
-                                    ? 'د. خالد العمري (مدير المصنع)'
+                                    ? 'مدير المصنع'
                                     : 'بانتظار الاعتماد')),
                     dateStr:
                         isClosed

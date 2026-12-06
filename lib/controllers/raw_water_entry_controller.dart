@@ -676,7 +676,7 @@ class RawWaterEntryController extends GetxController {
                 UserSessionService.to.currentRole.value ==
                     UserRole.qualitySpecialist
             ? UserSessionService.to.currentUserName.value
-            : 'صلاح الجابري';
+            : 'أخصائي الجودة';
     ncrNumberController.clear();
     managerNotified.value = false;
     sourceSuspended.value = false;

@@ -127,7 +127,7 @@ class RawMaterialEntryController extends GetxController {
     if (Get.isRegistered<UserSessionService>()) {
       inspectorNameController.text = UserSessionService.to.currentUserName.value;
     } else {
-      inspectorNameController.text = 'صلاح الجابري (مهندس الجودة)';
+      inspectorNameController.text = 'أخصائي الجودة';
     }
 
     // Default general compliance to true

@@ -197,7 +197,7 @@ class DashboardView extends StatelessWidget {
   Widget _buildOverview(BuildContext context) {
     return Obx(() {
       final session = Get.isRegistered<UserSessionService>() ? UserSessionService.to : null;
-      final userName = session?.currentUserName.value ?? 'صلاح الجابري';
+      final userName = session?.currentUserName.value ?? 'أخصائي الجودة';
       final role = session?.currentRole.value ?? UserRole.qualitySpecialist;
       final roleTitle = session?.roleLabels[role] ?? 'أخصائي الجودة';
 

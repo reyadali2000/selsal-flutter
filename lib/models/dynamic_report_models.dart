@@ -1144,26 +1144,26 @@ class DynamicReportRecord {
   }
 
   static String sanitizeCreatorName(String? raw) {
-    if (raw == null || raw.trim().isEmpty) return 'صلاح الجابري (مهندس الجودة)';
+    if (raw == null || raw.trim().isEmpty) return 'أخصائي الجودة';
     final clean = raw.trim();
     final lower = clean.toLowerCase();
     if (lower == 'current_user' || lower == 'current user' || lower == 'currentuser' || lower == 'user' || lower == 'null') {
-      return 'صلاح الجابري (مهندس الجودة)';
+      return 'أخصائي الجودة';
     }
     const usernameMap = {
-      'basheer_fs': 'م. بشير القدسي',
-      'salah': 'م. صلاح الجابري',
-      'osama': 'م. أسامة الشجاع',
-      'mohammed_r': 'م. محمد الرجامي',
-      'amjad_fs': 'م. أمجد الخدشي',
-      'ali': 'علي محمد',
-      'sam': 'د/سام',
-      'mohm': 'محمد احمد',
-      'qm': 'أ. حمود يسر',
-      'nabil': 'نبيل مراد',
-      'gm2': 'أ. محمد الحاج',
-      'gm': 'د. خالد العمري',
-      'gmanager': 'أ. مازن الجلال',
+      'basheer_fs': 'مهندس سلامة الغذاء',
+      'salah': 'أخصائي الجودة',
+      'osama': 'أخصائي الجودة',
+      'mohammed_r': 'أخصائي الجودة',
+      'amjad_fs': 'مهندس سلامة الغذاء',
+      'ali': 'أخصائي الجودة',
+      'sam': 'أخصائي الجودة',
+      'mohm': 'أخصائي الجودة',
+      'qm': 'مدير الجودة',
+      'nabil': 'مهندس توكيد الجودة',
+      'gm2': 'مدير المصنع',
+      'gm': 'مدير المصنع',
+      'gmanager': 'المدير العام',
       'admin': 'مسؤول النظام (المدير التقني)',
     };
     if (usernameMap.containsKey(lower)) {
