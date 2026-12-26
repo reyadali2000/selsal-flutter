@@ -162,7 +162,7 @@ class _UserSignaturePadDialogState extends State<UserSignaturePadDialog> {
       if (mounted) {
         Get.snackbar(
           'خطأ',
-          'فشل اختيار الصورة: $e',
+          e.toString().replaceFirst('Exception: ', ''),
           backgroundColor: Colors.red,
           colorText: Colors.white,
           snackPosition: SnackPosition.TOP,
@@ -188,7 +188,7 @@ class _UserSignaturePadDialogState extends State<UserSignaturePadDialog> {
       if (mounted) {
         Get.snackbar(
           'خطأ',
-          'فشل اختيار الصورة: $e',
+          e.toString().replaceFirst('Exception: ', ''),
           backgroundColor: Colors.red,
           colorText: Colors.white,
           snackPosition: SnackPosition.TOP,

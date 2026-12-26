@@ -297,65 +297,76 @@ class DynamicReportPdfGenerator {
 
     if (trail != null && trail.isNotEmpty) {
       for (var app in trail) {
+        final rawSnapshot = app.signatureBytes;
+        final validSnapshot = (rawSnapshot != null &&
+                UserSignatureService.instance.verifySignatureHash(
+                  rawSnapshot,
+                  app.signatureHash,
+                ))
+            ? rawSnapshot
+            : null;
+
         if (effectiveQsSignature == null &&
             (app.stepName?.contains('مشرف') == true ||
              app.actionByPosition?.contains('مشرف') == true ||
              app.newStatus == 'Pending_QM')) {
-          Uint8List? latest;
-          if (app.actedByUserId != null) {
-            latest = await UserSignatureService.instance.getCustomUserSignatureBytes(app.actedByUserId!);
+          Uint8List? sig = validSnapshot;
+          if (sig == null && app.actedByUserId != null) {
+            sig = await UserSignatureService.instance.getCustomUserSignatureBytes(app.actedByUserId!);
           }
-          if (latest == null && (app.actedByUserId != null || (app.actedBy != null && app.actedBy!.isNotEmpty))) {
-            latest = await UserSignatureService.instance.getSignatureBytesForUser(
+          if (sig == null && (app.actedByUserId != null || (app.actedBy != null && app.actedBy!.isNotEmpty))) {
+            sig = await UserSignatureService.instance.getSignatureBytesForUser(
               userId: app.actedByUserId,
               branchId: record.branchId,
               userName: (app.actedBy != null && app.actedBy!.isNotEmpty) ? app.actedBy! : 'مشرف الجودة',
               userPosition: 'مشرف الجودة',
             );
           }
-          effectiveQsSignature = latest ?? app.signatureBytes;
-          qsSigHash = app.signatureHash;
+          effectiveQsSignature = sig;
+          // لا نطبع البصمة المجمّدة إلا إذا كانت الصورة المعروضة هي فعلاً اللقطة المطابقة لها
+          qsSigHash = validSnapshot != null ? app.signatureHash : null;
         }
         if (effectiveQmSignature == null &&
-            (app.stepName?.contains('الجودة') == true ||
+            ((app.stepName?.contains('مدير الجودة') == true) ||
+             (app.stepName?.contains('الجودة') == true && !(app.stepName?.contains('مشرف') ?? false)) ||
              (app.actionByPosition?.contains('الجودة') == true && !(app.actionByPosition?.contains('مشرف') ?? false)) ||
              app.newStatus == 'Pending_GM' ||
              app.newStatus == 'Corrective_In_Progress' ||
              app.newStatus == 'Pending_GM_Decision')) {
-          Uint8List? latest;
-          if (app.actedByUserId != null) {
-            latest = await UserSignatureService.instance.getCustomUserSignatureBytes(app.actedByUserId!);
+          Uint8List? sig = validSnapshot;
+          if (sig == null && app.actedByUserId != null) {
+            sig = await UserSignatureService.instance.getCustomUserSignatureBytes(app.actedByUserId!);
           }
-          if (latest == null && (app.actedByUserId != null || (app.actedBy != null && app.actedBy!.isNotEmpty))) {
-            latest = await UserSignatureService.instance.getSignatureBytesForUser(
+          if (sig == null && (app.actedByUserId != null || (app.actedBy != null && app.actedBy!.isNotEmpty))) {
+            sig = await UserSignatureService.instance.getSignatureBytesForUser(
               userId: app.actedByUserId,
               branchId: record.branchId,
               userName: (app.actedBy != null && app.actedBy!.isNotEmpty) ? app.actedBy! : 'مدير الجودة',
               userPosition: 'مدير الجودة',
             );
           }
-          effectiveQmSignature = latest ?? app.signatureBytes;
-          qmSigHash = app.signatureHash;
+          effectiveQmSignature = sig;
+          qmSigHash = validSnapshot != null ? app.signatureHash : null;
         }
         if (effectiveGmSignature == null &&
             (app.stepName?.contains('المصنع') == true ||
                 app.actionByPosition?.contains('المصنع') == true ||
                 app.newStatus == 'Approved' ||
                 app.newStatus == 'Closed')) {
-          Uint8List? latest;
-          if (app.actedByUserId != null) {
-            latest = await UserSignatureService.instance.getCustomUserSignatureBytes(app.actedByUserId!);
+          Uint8List? sig = validSnapshot;
+          if (sig == null && app.actedByUserId != null) {
+            sig = await UserSignatureService.instance.getCustomUserSignatureBytes(app.actedByUserId!);
           }
-          if (latest == null && (app.actedByUserId != null || (app.actedBy != null && app.actedBy!.isNotEmpty))) {
-            latest = await UserSignatureService.instance.getSignatureBytesForUser(
+          if (sig == null && (app.actedByUserId != null || (app.actedBy != null && app.actedBy!.isNotEmpty))) {
+            sig = await UserSignatureService.instance.getSignatureBytesForUser(
               userId: app.actedByUserId,
               branchId: record.branchId,
               userName: (app.actedBy != null && app.actedBy!.isNotEmpty) ? app.actedBy! : 'مدير المصنع',
               userPosition: 'مدير المصنع',
             );
           }
-          effectiveGmSignature = latest ?? app.signatureBytes;
-          gmSigHash = app.signatureHash;
+          effectiveGmSignature = sig;
+          gmSigHash = validSnapshot != null ? app.signatureHash : null;
         }
       }
     }

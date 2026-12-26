@@ -306,7 +306,18 @@ class ApprovalStatus {
   }) {
     if (!isRejectedStatus(status)) return false;
     if (status == rejectedByGM) return true;
-    if (gmDecisionBy != null && gmDecisionBy.trim().isNotEmpty) return true;
+    final gmDec = (gmDecisionBy ?? '').trim();
+    if (gmDec.isNotEmpty) {
+      final gmDecLower = gmDec.toLowerCase();
+      final isExplicitlyQm = (gmDec.contains('مدير الجودة') ||
+              gmDecLower.contains('quality manager') ||
+              gmDecLower.contains('(qm)')) &&
+          !gmDec.contains('مدير المصنع') &&
+          !gmDec.contains('مدير مصنع') &&
+          !gmDecLower.contains('factory manager');
+      if (isExplicitlyQm) return false;
+      return true;
+    }
     final name =
         rejectorName(
           rejectedBy: rejectedBy,
@@ -320,14 +331,10 @@ class ApprovalStatus {
           name.contains('مدير مصنع') ||
           name.contains('مصنع') ||
           name.contains('المدير العام') ||
-          name.contains('العمري') ||
-          name.contains('الحاج') ||
           normalized.contains('factory manager') ||
           normalized.contains('general manager') ||
           normalized.contains('(gm)') ||
-          normalized.contains('(gm2)') ||
-          normalized.contains('gm') ||
-          normalized.contains('gm2')) {
+          normalized.contains('(gm2)')) {
         return true;
       }
     }
@@ -473,13 +480,16 @@ class ApprovalStatus {
 
   /// التحقق من صحة انتقال الحالة لمنع الكتابة فوق حالة أحدث بالخطأ
   static bool canTransition(String currentStatus, String nextStatus) {
-    if (currentStatus == nextStatus) return true;
+    if (currentStatus == nextStatus) {
+      return currentStatus != approved &&
+          currentStatus != closed &&
+          currentStatus != rejectedByGM &&
+          currentStatus != rejectedFinal;
+    }
     switch (currentStatus) {
       case draft:
       case 'مسودة':
-        return nextStatus == pendingQS ||
-            nextStatus == pendingQM ||
-            nextStatus == approved;
+        return nextStatus == pendingQS || nextStatus == pendingQM;
       case pendingQS:
         return nextStatus == pendingQM ||
             nextStatus == rejected ||
@@ -489,7 +499,7 @@ class ApprovalStatus {
             nextStatus == approved ||
             nextStatus == awaitingMicroResults ||
             nextStatus == rejected ||
-        nextStatus == correctiveInProgress ||
+            nextStatus == correctiveInProgress ||
             nextStatus == pendingGMDecision ||
             nextStatus == rejectedByGM ||
             nextStatus == rejectedFinal;
@@ -497,12 +507,13 @@ class ApprovalStatus {
         return nextStatus == approved ||
             nextStatus == awaitingMicroResults ||
             nextStatus == rejected ||
-        nextStatus == correctiveInProgress || nextStatus == rejectedByGM;
+            nextStatus == correctiveInProgress ||
+            nextStatus == rejectedByGM;
       case rejected:
       case correctiveInProgress:
         return nextStatus == pendingQMDecision ||
             nextStatus == pendingGMDecision ||
-        nextStatus == correctiveInProgress ||
+            nextStatus == correctiveInProgress ||
             nextStatus == rejectedFinal ||
             nextStatus == rejectedByGM;
       case pendingQMDecision:
@@ -510,7 +521,8 @@ class ApprovalStatus {
             nextStatus == closed ||
             nextStatus == awaitingMicroResults ||
             nextStatus == correctiveInProgress ||
-        nextStatus == rejectedByGM || nextStatus == rejectedFinal;
+            nextStatus == rejectedByGM ||
+            nextStatus == rejectedFinal;
       case pendingGMDecision:
         return nextStatus == closed ||
             nextStatus == awaitingMicroResults ||
@@ -531,16 +543,12 @@ class ApprovalStatus {
             nextStatus == approved ||
             nextStatus == microRejected ||
             nextStatus == microResamplePending ||
-            nextStatus == microCorrectiveInProgress ||
-            nextStatus == rejected ||
-            nextStatus == correctiveInProgress;
+            nextStatus == microCorrectiveInProgress;
       case pendingMicroGM:
         return nextStatus == approved ||
             nextStatus == microRejected ||
             nextStatus == microResamplePending ||
-            nextStatus == microCorrectiveInProgress ||
-            nextStatus == rejected ||
-            nextStatus == correctiveInProgress;
+            nextStatus == microCorrectiveInProgress;
       case closed:
         // يُسمح فقط بالانتقال إلى Pending_Micro_QM إذا كانت نتائج الميكروبيولوجي معلقة
         return nextStatus == pendingMicroQM ||

@@ -1711,7 +1711,10 @@ class DatabaseHelper {
 
       try {
         await txn.rawDelete(
-          'DELETE FROM HygieneLogDetails WHERE report_id IN (SELECT id FROM HygieneReports WHERE id > 0)',
+          'DELETE FROM HygieneLogDetails WHERE hygiene_log_id IN (SELECT id FROM HygieneLogs WHERE report_id IN (SELECT id FROM HygieneReports WHERE id > 0))',
+        );
+        await txn.rawDelete(
+          'DELETE FROM HygieneLogs WHERE report_id IN (SELECT id FROM HygieneReports WHERE id > 0)',
         );
         await txn.rawDelete('DELETE FROM HygieneReports WHERE id > 0');
       } catch (_) {}
@@ -2683,8 +2686,12 @@ class DatabaseHelper {
     String where = 'WHERE is_compliant = 0';
     List<dynamic> args = [];
     if (branchId != null && branchId > 0) {
-      where += ' AND (branch_id = ? OR branch_id IS NULL)';
-      args.add(branchId);
+      if (branchId == 1) {
+        where += ' AND (branch_id = 1 OR branch_id IS NULL OR branch_id = 0)';
+      } else {
+        where += ' AND branch_id = ?';
+        args.add(branchId);
+      }
     }
     return await db.rawQuery('''
       SELECT id, report_category, batch_number, general_notes, created_at, product_name, water_type, branch_name, shift_name

@@ -663,6 +663,14 @@ class DynamicReportBuilderView extends StatelessWidget {
     }
   }
 
+  void _disposeControllersLater(List<TextEditingController> controllers) {
+    Future.delayed(const Duration(milliseconds: 350), () {
+      for (final c in controllers) {
+        c.dispose();
+      }
+    });
+  }
+
   void _showAddSectionDialog(BuildContext context, DynamicReportBuilderController controller, int? sectionId) {
     final isEditing = sectionId != null;
     final existing = isEditing ? sectionsById(controller, sectionId) : null;
@@ -723,7 +731,7 @@ class DynamicReportBuilderView extends StatelessWidget {
           },
         ),
       ],
-    );
+    ).whenComplete(() => _disposeControllersLater([titleController, descController]));
   }
 
   DynamicReportSection? sectionsById(DynamicReportBuilderController controller, int id) {
@@ -1094,7 +1102,7 @@ class DynamicReportBuilderView extends StatelessWidget {
             ),
           ],
         ),
-      );
+      ).whenComplete(() => _disposeControllersLater([colTitleCtrl, colValuesCtrl, colOptionsCtrl]));
     }
 
     void showManageRowValuesDialog() {
@@ -1220,7 +1228,7 @@ class DynamicReportBuilderView extends StatelessWidget {
             ),
           ],
         ),
-      );
+      ).whenComplete(() => _disposeControllersLater([valuesTextCtrl]));
     }
 
     Get.dialog(
@@ -1970,7 +1978,17 @@ class DynamicReportBuilderView extends StatelessWidget {
           ),
         ],
       ),
-    );
+    ).whenComplete(() => _disposeControllersLater([
+      labelCtrl,
+      optionsCtrl,
+      hintCtrl,
+      unitCtrl,
+      minCtrl,
+      maxCtrl,
+      formulaCtrl,
+      instructionsCtrl,
+      rowCountCtrl,
+    ]));
   }
 
   Widget _buildOrientationOption({
@@ -2404,7 +2422,7 @@ class DynamicReportBuilderView extends StatelessWidget {
           ),
         ],
       ),
-    );
+    ).whenComplete(() => _disposeControllersLater([hexCtrl]));
   }
 
   void _showLivePdfPreview(

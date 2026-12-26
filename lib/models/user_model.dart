@@ -204,22 +204,31 @@ class UserModel {
     if (raw == null) return UserRole.qualitySpecialist;
     final r = raw.trim().toLowerCase();
     final normalized = r.replaceAll(RegExp(r'[_\s-]+'), '');
-    if (r == 'admin' || r == 'administrator' || r.contains('مدير النظام')) {
+    if (r == 'admin' || r == 'administrator' || r == 'مسؤول النظام') {
       return UserRole.admin;
     }
-    if (normalized == 'generalmanager' || normalized == 'gmanager' || normalized == 'general' || r.contains('مدير عام') || r.contains('المدير العام')) {
+    if (normalized == 'generalmanager' ||
+        normalized == 'gmanager' ||
+        normalized == 'general' ||
+        r == 'مدير عام' ||
+        r == 'المدير العام') {
       return UserRole.generalManager;
     }
-    if (normalized == 'qualitymanager' || r == 'qm' || r.contains('مدير الجودة')) {
+    if (normalized == 'qualitymanager' || r == 'qm' || r == 'مدير الجودة') {
       return UserRole.qualityManager;
     }
-    if (normalized == 'factorymanager' || r == 'gm' || r.contains('مدير المصنع')) {
+    if (normalized == 'factorymanager' || r == 'gm' || r == 'مدير المصنع') {
       return UserRole.factoryManager;
     }
-    if (normalized == 'foodsafetyengineer' || normalized == 'foodsafety' || r == 'fse' || r.contains('سلامة الغذاء') || r.contains('مهندس سلامة')) {
+    if (normalized == 'foodsafetyengineer' ||
+        normalized == 'foodsafety' ||
+        r == 'fse' ||
+        r == 'سلامة الغذاء' ||
+        r == 'مهندس سلامة الغذاء' ||
+        r == 'مهندس سلامة') {
       return UserRole.foodSafetyEngineer;
     }
-    if (normalized == 'qualitysupervisor' || r == 'qs' || r.contains('مشرف الجودة')) {
+    if (normalized == 'qualitysupervisor' || r == 'qs' || r == 'مشرف الجودة') {
       return UserRole.qualitySupervisor;
     }
     return UserRole.qualitySpecialist;

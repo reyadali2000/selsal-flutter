@@ -10,6 +10,7 @@ import '../api/dynamic_reports_api_service.dart';
 import '../dashboard_sync_service.dart';
 import '../database_helper.dart';
 import '../notification_service.dart';
+import '../user_session_service.dart';
 import 'sync_queue.dart';
 
 /// مدير المزامنة المركزي (Sync Manager)
@@ -201,11 +202,23 @@ class SyncManager extends GetxService {
       pendingCount.value = currentPending;
       if (currentPending == 0) return;
 
+      // لا نرفع الطابور بدون جلسة مصادق عليها حتى لا نفقد العمليات بسبب 401 أو تُرفع بتوكن خاطئ
+      if (!ApiClient.to.isAuthenticated ||
+          !Get.isRegistered<UserSessionService>() ||
+          !UserSessionService.to.isLoggedIn.value) {
+        return;
+      }
+      final activeUserId = UserSessionService.to.currentUser.value?.id;
+      if (activeUserId == null || activeUserId <= 0) return;
+
       // لا نحاول طرد الطابور إلا إذا كان السيرفر قابلاً للوصول فعلياً
       final reachable = await _isServerReachable();
       if (!reachable) return;
 
-      final pending = await SyncQueue.instance.claimPending(limit: 20);
+      final pending = await SyncQueue.instance.claimPending(
+        limit: 20,
+        ownerUserId: activeUserId,
+      );
       if (pending.isEmpty) {
         pendingCount.value = await SyncQueue.instance.pendingCount();
         return;
@@ -371,6 +384,16 @@ class SyncManager extends GetxService {
             }
           }
         } else {
+          // عند انتهاء صلاحية الجلسة (401)، نعيد العملية إلى pending ونوقف طرد الطابور مؤقتاً
+          if (response.statusCode == 401) {
+            await SyncQueue.instance.markFailed(
+              id,
+              response.message,
+              isNetworkError: true,
+              isTimeout: false,
+            );
+            break;
+          }
           await SyncQueue.instance.markFailed(
             id,
             response.message,
@@ -385,9 +408,8 @@ class SyncManager extends GetxService {
         Future.microtask(() => refreshAll());
       }
 
-      // تنظيف دوري لمنع تضخّم الجدول ومساحة السجلات المزامَنة
+      // تنظيف دوري لطابور المزامنة فقط (دون مسح الكاش المحلي للتقارير المتزامنة)
       await SyncQueue.instance.purgeOldEntries();
-      await DatabaseHelper.instance.purgeSyncedLocalRecords();
     } catch (e) {
       debugPrint('SyncManager: خطأ أثناء طرد طابور المزامنة: $e');
     } finally {

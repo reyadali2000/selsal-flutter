@@ -202,6 +202,7 @@ class RawWaterReportDisplayController extends GetxController {
 
       inspectorSignatureBytes.value = await sigService.getSignatureBytesForUser(
         userId: log.createdBy > 0 ? log.createdBy : null,
+        branchId: log.branchId,
         userName: inspName,
         userPosition: 'منفذ الفحص / أخصائي جودة',
       );
@@ -215,10 +216,7 @@ class RawWaterReportDisplayController extends GetxController {
 
       final effectiveQs = qsApprovedBy.value;
       if (effectiveQs != null && effectiveQs.isNotEmpty) {
-        final isQsSession = sessionUserId != null &&
-            (effectiveQs == session?.formattedSignerName ||
-                effectiveQs == session?.currentUserName.value ||
-                (sessionUser != null && sessionUser.fullName.isNotEmpty && effectiveQs.contains(sessionUser.fullName)));
+        final isQsSession = session?.matchesSignerName(effectiveQs) ?? false;
         qsSignatureBytes.value = await sigService.getSignatureBytesForUser(
           userId: isQsSession ? sessionUserId : null,
           branchId: log.branchId,
@@ -230,10 +228,7 @@ class RawWaterReportDisplayController extends GetxController {
       }
 
       if (effectiveQm != null && effectiveQm.isNotEmpty) {
-        final isQmSession = sessionUserId != null &&
-            (effectiveQm == session?.formattedSignerName ||
-                effectiveQm == session?.currentUserName.value ||
-                (sessionUser != null && sessionUser.fullName.isNotEmpty && effectiveQm.contains(sessionUser.fullName)));
+        final isQmSession = session?.matchesSignerName(effectiveQm) ?? false;
         qmSignatureBytes.value = await sigService.getSignatureBytesForUser(
           userId: isQmSession ? sessionUserId : null,
           branchId: log.branchId,
@@ -245,10 +240,7 @@ class RawWaterReportDisplayController extends GetxController {
       }
 
       if (effectiveGm != null && effectiveGm.isNotEmpty) {
-        final isGmSession = sessionUserId != null &&
-            (effectiveGm == session?.formattedSignerName ||
-                effectiveGm == session?.currentUserName.value ||
-                (sessionUser != null && sessionUser.fullName.isNotEmpty && effectiveGm.contains(sessionUser.fullName)));
+        final isGmSession = session?.matchesSignerName(effectiveGm) ?? false;
         gmSignatureBytes.value = await sigService.getSignatureBytesForUser(
           userId: isGmSession ? sessionUserId : null,
           branchId: log.branchId,

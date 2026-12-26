@@ -3,6 +3,7 @@ import 'package:crypto/crypto.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'api_client.dart';
+import '../sync/sync_queue.dart';
 import '../../models/user_model.dart';
 import '../../models/role_model.dart';
 
@@ -44,6 +45,23 @@ class AuthApiService extends GetxService {
     } catch (_) {}
   }
 
+  static const Duration _maxOfflineSessionAge = Duration(days: 7);
+
+  Future<void> clearOfflineCache({String? username}) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (username == null || username.trim().isEmpty) {
+        await prefs.remove(_offlineCacheKey);
+        return;
+      }
+      final raw = prefs.getString(_offlineCacheKey);
+      if (raw == null || raw.isEmpty) return;
+      final Map<String, dynamic> cache = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      cache.remove(username.trim().toLowerCase());
+      await prefs.setString(_offlineCacheKey, jsonEncode(cache));
+    } catch (_) {}
+  }
+
   Future<AuthApiResult?> _tryOfflineLogin(
     String username,
     String password,
@@ -58,17 +76,20 @@ class AuthApiService extends GetxService {
       final entry = cache[username.trim().toLowerCase()];
       if (entry is! Map) return null;
 
+      // التحقق من عدم انتهاء صلاحية جلسة الدخول بدون اتصال
+      final cachedAtStr = entry['cachedAt']?.toString();
+      final cachedAt = cachedAtStr != null ? DateTime.tryParse(cachedAtStr) : null;
+      if (cachedAt == null || DateTime.now().difference(cachedAt) > _maxOfflineSessionAge) {
+        await clearOfflineCache(username: username);
+        return null;
+      }
+
       final expectedHash = entry['passwordHash']?.toString() ?? '';
       if (expectedHash != _hashCredentials(username, password)) {
         return AuthApiResult(
           isSuccess: false,
           message: 'كلمة المرور غير صحيحة (وضع عدم الاتصال)',
         );
-      }
-
-      final token = entry['token']?.toString();
-      if (token != null && token.isNotEmpty) {
-        await _client.setToken(token);
       }
 
       final userMapRaw = entry['userMap'];
@@ -81,7 +102,12 @@ class AuthApiService extends GetxService {
           permissions: permissions,
         );
       }
-      if (user == null) return null;
+      if (user == null || !user.isActive) return null;
+
+      final token = entry['token']?.toString();
+      if (token != null && token.isNotEmpty) {
+        await _client.setToken(token);
+      }
 
       return AuthApiResult(
         isSuccess: true,
@@ -166,17 +192,67 @@ class AuthApiService extends GetxService {
     return response.isSuccess;
   }
 
-  /// جلب التوقيع الرقمي للمستخدم
-  Future<String?> getSignature() async {
+  /// جلب التوقيع الرقمي للمستخدم الحالي مع تمييز حالة عدم الوجود عن الخطأ الشبكي
+  Future<SignatureFetchResult> getSignatureResult() async {
     final response = await _client.get('/Auth/signature');
-    if (response.isSuccess && response.data is Map) {
-      return response.data['signatureData']?.toString();
-    }
-    return null;
+    return _parseSignatureFetchResponse(response);
   }
 
-  /// حفظ التوقيع الرقمي (يدعم طابور المزامنة التلقائية دون اتصال)
-  Future<bool> saveSignature(
+  /// جلب التوقيع الرقمي للمستخدم
+  Future<String?> getSignature() async {
+    final res = await getSignatureResult();
+    return res.isFound ? res.signatureData : null;
+  }
+
+  SignatureFetchResult _parseSignatureFetchResponse(ApiResponse response) {
+    if (response.isNetworkError ||
+        response.statusCode == 0 ||
+        response.statusCode == 401 ||
+        response.statusCode == 403 ||
+        response.statusCode >= 500) {
+      return SignatureFetchResult(
+        status: SignatureFetchStatus.error,
+        message: response.message,
+      );
+    }
+
+    if (response.statusCode == 404) {
+      return SignatureFetchResult(
+        status: SignatureFetchStatus.notFound,
+        message: response.message,
+      );
+    }
+
+    if (response.isSuccess) {
+      if (response.data == null) {
+        return const SignatureFetchResult(status: SignatureFetchStatus.notFound);
+      }
+      if (response.data is Map) {
+        final data = response.data as Map;
+        final rawSig = data['signatureData'] ?? data['signature_data'];
+        final sigStr = rawSig?.toString().trim() ?? '';
+        if (sigStr.isEmpty) {
+          return const SignatureFetchResult(status: SignatureFetchStatus.notFound);
+        }
+        final sigHash = (data['signatureHash'] ?? data['signature_hash'])?.toString().trim();
+        final sigType = (data['signatureType'] ?? data['signature_type'])?.toString().trim();
+        return SignatureFetchResult(
+          status: SignatureFetchStatus.found,
+          signatureData: sigStr,
+          signatureHash: (sigHash != null && sigHash.isNotEmpty) ? sigHash : null,
+          signatureType: (sigType != null && sigType.isNotEmpty) ? sigType : null,
+        );
+      }
+    }
+
+    return SignatureFetchResult(
+      status: SignatureFetchStatus.error,
+      message: response.message,
+    );
+  }
+
+  /// حفظ التوقيع الرقمي مع تمييز المزامنة الفعلية عن التأجيل أوفلاين أو الفشل
+  Future<SignatureWriteResult> saveSignatureWithResult(
     String signatureData, {
     String signatureType = 'drawn_png',
     String? signatureHash,
@@ -186,28 +262,66 @@ class AuthApiService extends GetxService {
       'POST',
       '/Auth/signature',
       body: {
-        'userId': userId,
+        if (userId != null && userId > 0) 'userId': userId,
         'signatureData': signatureData,
         'signatureType': signatureType,
-        if (signatureHash != null) 'signatureHash': signatureHash,
+        if (signatureHash != null && signatureHash.isNotEmpty) 'signatureHash': signatureHash,
       },
       entityType: 'user_signature',
       entityId: userId,
     );
-    return response.isSuccess;
+
+    if (response.wasQueuedOffline) {
+      return SignatureWriteResult(
+        status: SignatureSyncStatus.queuedOffline,
+        message: response.message,
+      );
+    }
+    if (response.isSuccess) {
+      if (userId != null && userId > 0) {
+        await SyncQueue.instance.clearPendingForEntity('user_signature', userId);
+      }
+      return SignatureWriteResult(
+        status: SignatureSyncStatus.synced,
+        message: response.message,
+      );
+    }
+    return SignatureWriteResult(
+      status: SignatureSyncStatus.failed,
+      message: response.message,
+    );
+  }
+
+  /// حفظ التوقيع الرقمي (يدعم طابور المزامنة التلقائية دون اتصال)
+  Future<bool> saveSignature(
+    String signatureData, {
+    String signatureType = 'drawn_png',
+    String? signatureHash,
+    int? userId,
+  }) async {
+    final result = await saveSignatureWithResult(
+      signatureData,
+      signatureType: signatureType,
+      signatureHash: signatureHash,
+      userId: userId,
+    );
+    return result.isSynced;
+  }
+
+  /// جلب التوقيع الرقمي لمستخدم محدد مع تمييز وجود التوقيع عن عدم وجوده وعن الخطأ
+  Future<SignatureFetchResult> getUserSignatureResult(int userId) async {
+    final response = await _client.get('/Auth/users/$userId/signature');
+    return _parseSignatureFetchResponse(response);
   }
 
   /// جلب التوقيع الرقمي لمستخدم محدد (لمزامنة وعرض التوقيعات عبر مختلف الأجهزة)
   Future<String?> getUserSignature(int userId) async {
-    final response = await _client.get('/Auth/users/$userId/signature');
-    if (response.isSuccess && response.data is Map) {
-      return response.data['signatureData']?.toString();
-    }
-    return null;
+    final res = await getUserSignatureResult(userId);
+    return res.isFound ? res.signatureData : null;
   }
 
-  /// حذف التوقيع الرقمي للمستخدم الحالي (استعادة التوقيع الافتراضي للنظام - يدعم المزامنة)
-  Future<bool> deleteSignature({int? userId}) async {
+  /// حذف التوقيع الرقمي للمستخدم الحالي مع تمييز المزامنة الفعلية عن التأجيل أو الفشل
+  Future<SignatureWriteResult> deleteSignatureWithResult({int? userId}) async {
     final endpoint = (userId != null && userId > 0) ? '/Auth/signature?userId=$userId' : '/Auth/signature';
     final response = await _client.writeQueued(
       'DELETE',
@@ -215,7 +329,32 @@ class AuthApiService extends GetxService {
       entityType: 'user_signature',
       entityId: userId,
     );
-    return response.isSuccess;
+
+    if (response.wasQueuedOffline) {
+      return SignatureWriteResult(
+        status: SignatureSyncStatus.queuedOffline,
+        message: response.message,
+      );
+    }
+    if (response.isSuccess) {
+      if (userId != null && userId > 0) {
+        await SyncQueue.instance.clearPendingForEntity('user_signature', userId);
+      }
+      return SignatureWriteResult(
+        status: SignatureSyncStatus.synced,
+        message: response.message,
+      );
+    }
+    return SignatureWriteResult(
+      status: SignatureSyncStatus.failed,
+      message: response.message,
+    );
+  }
+
+  /// حذف التوقيع الرقمي للمستخدم الحالي (استعادة التوقيع الافتراضي للنظام - يدعم المزامنة)
+  Future<bool> deleteSignature({int? userId}) async {
+    final result = await deleteSignatureWithResult(userId: userId);
+    return result.isSynced;
   }
 
   /// جلب دليل الموقّعين المعتمدين (متاح لأي مستخدم نشط لمزامنة التواقيع)
@@ -309,4 +448,48 @@ class AuthApiResult {
     this.user,
     this.permissions = const [],
   });
+}
+
+enum SignatureFetchStatus { found, notFound, error }
+
+/// نتيجة جلب التوقيع الرقمي من السيرفر مع تمييز حالة عدم الوجود عن الخطأ الشبكي
+class SignatureFetchResult {
+  final SignatureFetchStatus status;
+  final String? signatureData;
+  final String? signatureHash;
+  final String? signatureType;
+  final String? message;
+
+  const SignatureFetchResult({
+    required this.status,
+    this.signatureData,
+    this.signatureHash,
+    this.signatureType,
+    this.message,
+  });
+
+  bool get isFound =>
+      status == SignatureFetchStatus.found &&
+      signatureData != null &&
+      signatureData!.trim().isNotEmpty;
+  bool get isNotFound => status == SignatureFetchStatus.notFound;
+  bool get isError => status == SignatureFetchStatus.error;
+}
+
+enum SignatureSyncStatus { synced, queuedOffline, failed }
+
+/// نتيجة حفظ أو حذف التوقيع الرقمي عبر الـ API
+class SignatureWriteResult {
+  final SignatureSyncStatus status;
+  final String message;
+
+  const SignatureWriteResult({
+    required this.status,
+    required this.message,
+  });
+
+  bool get isSynced => status == SignatureSyncStatus.synced;
+  bool get isQueuedOffline => status == SignatureSyncStatus.queuedOffline;
+  bool get isFailed => status == SignatureSyncStatus.failed;
+  bool get isSavedLocallyOrSynced => isSynced || isQueuedOffline;
 }

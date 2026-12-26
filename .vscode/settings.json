@@ -1,5 +1,13 @@
 {
     "csharp-dev-tools.solutionViewer.selectedWorkspaceSolutions": [
         "build/windows/x64/runner/runner.sln"
+    ],
+    "java.import.gradle.java.home": "C:\\Program Files\\Eclipse Adoptium\\jdk-17.0.20.8-hotspot",
+    "java.configuration.runtimes": [
+        {
+            "name": "JavaSE-17",
+            "path": "C:\\Program Files\\Eclipse Adoptium\\jdk-17.0.20.8-hotspot",
+            "default": true
+        }
     ]
 }

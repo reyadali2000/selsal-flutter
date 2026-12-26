@@ -12,6 +12,7 @@ class ReportsController extends GetxController {
 
   final TextEditingController searchController = TextEditingController();
   var searchQuery = ''.obs;
+  final List<Worker> _workers = [];
 
   @override
   void onInit() {
@@ -19,14 +20,20 @@ class ReportsController extends GetxController {
     loadReadings();
 
     if (Get.isRegistered<UserSessionService>()) {
-      ever(UserSessionService.to.currentUser, (_) => loadReadings());
-      ever(UserSessionService.to.currentRole, (_) => loadReadings());
-      ever(UserSessionService.to.activeBranchFilter, (_) => loadReadings());
+      _workers.addAll([
+        ever(UserSessionService.to.currentUser, (_) => loadReadings()),
+        ever(UserSessionService.to.currentRole, (_) => loadReadings()),
+        ever(UserSessionService.to.activeBranchFilter, (_) => loadReadings()),
+      ]);
     }
   }
 
   @override
   void onClose() {
+    for (final w in _workers) {
+      w.dispose();
+    }
+    _workers.clear();
     searchController.dispose();
     super.onClose();
   }

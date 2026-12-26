@@ -15,13 +15,14 @@ class DailyWorkersController extends GetxController {
   final branches = <BranchModel>[].obs;
   final searchQuery = ''.obs;
   final selectedBranchFilter = RxnInt(null);
+  Worker? _branchWorker;
 
   @override
   void onInit() {
     super.onInit();
     selectedBranchFilter.value = UserSessionService.to.effectiveBranchFilter;
     if (Get.isRegistered<UserSessionService>()) {
-      ever(UserSessionService.to.activeBranchFilter, (branchId) {
+      _branchWorker = ever(UserSessionService.to.activeBranchFilter, (branchId) {
         selectedBranchFilter.value = branchId;
         loadWorkers();
       });
@@ -187,6 +188,12 @@ class DailyWorkersController extends GetxController {
     } catch (e) {
       Get.snackbar('خطأ', 'فشل حذف العامل: $e');
     }
+  }
+
+  @override
+  void onClose() {
+    _branchWorker?.dispose();
+    super.onClose();
   }
 }
 

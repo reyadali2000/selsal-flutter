@@ -14,22 +14,86 @@ import 'user_database_service.dart';
 import 'user_session_service.dart';
 
 /// خدمة إدارة وتوليد التوقيعات المرئية المعتمدة
-/// تتيح تخزين التوقيعات، وتوليد توقيعات تجريبية/افتراضية عالية الدقة بخلفية شفافة،
-/// وتجميد لقطات التوقيع وقت الاعتماد مع بصمة SHA-256 لمنع التلاعب
+/// تتيح تخزين التوقيعات، وتوليد توقيعات افتراضية بخلفية شفافة،
+/// وتجميد لقطات التوقيع وقت الاعتماد مع بصمة SHA-256 والتحقق من سلامتها
 class UserSignatureService {
   static final UserSignatureService instance = UserSignatureService._init();
   UserSignatureService._init();
 
+  /// الحد الأقصى المسموح به لحجم ملف التوقيع (2 ميجابايت)
+  static const int maxSignatureFileBytes = 2 * 1024 * 1024;
+
   final Map<Object, Uint8List> _signatureCache = {};
+  final Map<int, Set<Object>> _cacheKeysByUserId = {};
   final Set<int> _syncedUsersInSession = {};
+  final Map<int, Future<void>> _inFlightSyncs = {};
   bool _signersSyncedInSession = false;
   Future<void>? _signersSyncFuture;
 
-  /// مسح الذاكرة المؤقتة للتواقيع لفرض جلب أحدث التواقيع المحدثة من قاعدة البيانات
+  void _storeCache(Object key, Uint8List bytes, {int? userId}) {
+    _signatureCache[key] = bytes;
+    if (userId != null) {
+      _cacheKeysByUserId.putIfAbsent(userId, () => <Object>{}).add(key);
+    }
+  }
+
+  /// مسح الكاش الخاص بمستخدم محدد فقط دون التأثير على كاش باقي المستخدمين
+  void clearCacheForUser(int userId) {
+    _signatureCache.remove(userId);
+    final linkedKeys = _cacheKeysByUserId.remove(userId);
+    if (linkedKeys != null) {
+      for (final key in linkedKeys) {
+        _signatureCache.remove(key);
+      }
+    }
+    _syncedUsersInSession.remove(userId);
+  }
+
+  /// مسح الذاكرة المؤقتة للتواقيع لفرض جلب أحدث التواقيع المحدثة من السيرفر/قاعدة البيانات
   void clearCache() {
     _signatureCache.clear();
+    _cacheKeysByUserId.clear();
     _syncedUsersInSession.clear();
+    _inFlightSyncs.clear();
     _signersSyncedInSession = false;
+  }
+
+  /// التحقق من ترويسة ملف PNG (Magic Bytes)
+  static bool isPngBytes(Uint8List bytes) {
+    return bytes.length >= 8 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47 &&
+        bytes[4] == 0x0D &&
+        bytes[5] == 0x0A &&
+        bytes[6] == 0x1A &&
+        bytes[7] == 0x0A;
+  }
+
+  /// التحقق من ترويسة صور التوقيع المدعومة (PNG / JPEG / WebP)
+  static bool isSupportedImageBytes(Uint8List bytes) {
+    if (isPngBytes(bytes)) return true;
+    // JPEG: FF D8 FF
+    if (bytes.length >= 3 &&
+        bytes[0] == 0xFF &&
+        bytes[1] == 0xD8 &&
+        bytes[2] == 0xFF) {
+      return true;
+    }
+    // WebP: "RIFF"...."WEBP"
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50) {
+      return true;
+    }
+    return false;
   }
 
   /// مزامنة دليل الموقّعين المعتمدين من السيرفر مرة واحدة في الجلسة عند الحاجة
@@ -59,6 +123,12 @@ class UserSignatureService {
   /// توليد بصمة SHA-256 من مصفوفة بايتات
   String computeHash(List<int> bytes) {
     return sha256.convert(bytes).toString();
+  }
+
+  /// التحقق من سلامة بايتات التوقيع مقارنةً ببصمة SHA-256 إن كانت متوفرة
+  bool verifySignatureHash(List<int> bytes, String? expectedHash) {
+    if (expectedHash == null || expectedHash.trim().isEmpty) return true;
+    return computeHash(bytes).toLowerCase() == expectedHash.trim().toLowerCase();
   }
 
   /// توليد بصمة للتقرير وبياناته لحظة الاعتماد (Tamper-evidence Document Hash)
@@ -105,9 +175,9 @@ class UserSignatureService {
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
 
-    // خلفية شفافة تماماً بدون رسم أي لون أرضي (Transparent Background)
     final path = Path();
-    final randomSeed = (cleanName.isNotEmpty ? cleanName.codeUnits.reduce((a, b) => a + b) : 42);
+    final randomSeed =
+        cleanName.isNotEmpty ? cleanName.codeUnits.reduce((a, b) => a + b) : 42;
 
     final linePaint = Paint()
       ..color = inkColor.withValues(alpha: 0.88)
@@ -116,7 +186,6 @@ class UserSignatureService {
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
 
-    // خطوط التوقيع اليدوي الحركية (Handwritten Spline Simulation)
     final startY = height * 0.52;
     path.moveTo(width * 0.12, startY);
 
@@ -129,7 +198,6 @@ class UserSignatureService {
       path.quadraticBezierTo(cpX, cpY, x, startY + yOffset * 0.6);
     }
 
-    // لفة توقيع منحنية إضافية تمنح التوقيع طابعاً رسمياً
     path.cubicTo(
       width * 0.78,
       height * 0.20,
@@ -138,11 +206,15 @@ class UserSignatureService {
       width * 0.62,
       height * 0.72,
     );
-    path.quadraticBezierTo(width * 0.40, height * 0.65, width * 0.88, height * 0.68);
+    path.quadraticBezierTo(
+      width * 0.40,
+      height * 0.65,
+      width * 0.88,
+      height * 0.68,
+    );
 
     canvas.drawPath(path, linePaint);
 
-    // خط أفقي تحتي مائل خفيف تحت التوقيع
     final underlinePaint = Paint()
       ..color = inkColor.withValues(alpha: 0.72)
       ..style = PaintingStyle.stroke
@@ -151,10 +223,14 @@ class UserSignatureService {
 
     final underlinePath = Path();
     underlinePath.moveTo(width * 0.10, height * 0.75);
-    underlinePath.quadraticBezierTo(width * 0.50, height * 0.79, width * 0.85, height * 0.74);
+    underlinePath.quadraticBezierTo(
+      width * 0.50,
+      height * 0.79,
+      width * 0.85,
+      height * 0.74,
+    );
     canvas.drawPath(underlinePath, underlinePaint);
 
-    // كتابة الاسم والمسمى بخط ناعم أنيق أسفل التوقيع
     final textPainter = TextPainter(
       text: TextSpan(
         text: cleanName,
@@ -168,7 +244,10 @@ class UserSignatureService {
       textDirection: TextDirection.rtl,
     );
     textPainter.layout();
-    textPainter.paint(canvas, Offset(width * 0.5 - textPainter.width / 2, height * 0.68));
+    textPainter.paint(
+      canvas,
+      Offset(width * 0.5 - textPainter.width / 2, height * 0.68),
+    );
 
     final picture = recorder.endRecording();
     final img = await picture.toImage(width.toInt(), height.toInt());
@@ -176,8 +255,9 @@ class UserSignatureService {
     return byteData!.buffer.asUint8List();
   }
 
-  /// استرجاع توقيع المستخدم من قاعدة البيانات أو توليد توقيع افتراضي معتمد
-  /// يدعم تمرير userId أو branchId أو البحث التلقائي باسم المستخدم / منفذ الفحص / دوره الوظيفي
+  /// استرجاع توقيع المستخدم من قاعدة البيانات/السيرفر أو توليد توقيع افتراضي معتمد
+  /// يدعم تمرير userId (الأكثر أماناً ودقة) أو المطابقة الدقيقة للاسم الكامل/اسم المستخدم،
+  /// ولا ينسب توقيع مستخدم آخر أبداً عند عدم وجود تطابق دقيق.
   Future<Uint8List> getSignatureBytesForUser({
     int? userId,
     int? branchId,
@@ -185,7 +265,6 @@ class UserSignatureService {
     String userPosition = 'أخصائي الجودة / منفذ الفحص',
     bool forceRefresh = false,
   }) async {
-    // استخراج وتصفية الاسم الصافي عبر إزالة الأقواس المتداخلة والمسميات الوظيفية
     final split = ArabicPdfService.splitNameAndRole(userName);
     var cleanName = split.name.isNotEmpty ? split.name : userName;
     cleanName = cleanName
@@ -194,50 +273,35 @@ class UserSignatureService {
         .trim();
     String effectiveName = cleanName.isNotEmpty ? cleanName : userName.trim();
 
-    // تجريد الألقاب والبادئات لضمان مطابقة الاسم الفعلي في قاعدة البيانات
+    // تجريد الألقاب والبادئات لمطابقة دقيقة للأسماء بدون ألقاب
     final strippedOfTitles = effectiveName
-        .replaceAll(RegExp(r'^(دكتور|د\.?|أستاذ|أ\.?|مهندس|م\.?|المهندس|الدكتور|الأستاذ)\s+', caseSensitive: false), '')
+        .replaceAll(
+          RegExp(
+            r'^(دكتور|د\.?|أستاذ|أ\.?|مهندس|م\.?|المهندس|الدكتور|الأستاذ)\s+',
+            caseSensitive: false,
+          ),
+          '',
+        )
         .trim();
 
-    const usernameMap = {
-      'basheer_fs': 'مهندس سلامة الغذاء',
-      'salah': 'أخصائي الجودة',
-      'osama': 'أخصائي الجودة',
-      'mohammed_r': 'أخصائي الجودة',
-      'amjad_fs': 'مهندس سلامة الغذاء',
-      'ali': 'أخصائي الجودة',
-      'sam': 'أخصائي الجودة',
-      'mohm': 'أخصائي الجودة',
-      'qm': 'مدير الجودة',
-      'nabil': 'مهندس توكيد الجودة',
-      'gm2': 'مدير المصنع',
-      'gm': 'مدير المصنع',
-      'gmanager': 'المدير العام',
-      'admin': 'مسؤول النظام (المدير التقني)',
-    };
-    if (usernameMap.containsKey(effectiveName.toLowerCase())) {
-      effectiveName = usernameMap[effectiveName.toLowerCase()]!;
-    } else if (usernameMap.containsKey(strippedOfTitles.toLowerCase())) {
-      effectiveName = usernameMap[strippedOfTitles.toLowerCase()]!;
-    }
-
     // التحقق مما إذا كان الاسم مجرد مسمى وظيفي عام وليس اسماً شخصياً
-    final isGenericRole = effectiveName == 'مدير الجودة' ||
+    final isGenericRole = effectiveName.isEmpty ||
+        effectiveName == 'مدير الجودة' ||
         effectiveName == 'مدير المصنع' ||
-        effectiveName.contains('مدير مصنع') ||
+        effectiveName == 'المدير العام' ||
         effectiveName == 'مشرف الجودة' ||
-        effectiveName.contains('مشرف الجودة') ||
-        effectiveName.contains('مشرف جودة') ||
-        effectiveName.contains('مسؤول المختبر') ||
-        effectiveName.contains('مسئول المختبر') ||
+        effectiveName == 'مسؤول المختبر' ||
+        effectiveName == 'مسئول المختبر' ||
         effectiveName == 'مفتش الجودة' ||
         effectiveName == 'أخصائي الجودة' ||
-        effectiveName == 'منفذ الفحص';
+        effectiveName == 'منفذ الفحص' ||
+        effectiveName == 'مهندس سلامة الغذاء' ||
+        effectiveName == 'مسؤول النظام';
 
     int? effectiveUserId = (userId != null && userId > 0) ? userId : null;
 
     final cacheKey = effectiveUserId ??
-        ((branchId != null && isGenericRole)
+        ((branchId != null && branchId > 0 && isGenericRole)
             ? '${effectiveName}_$branchId'
             : effectiveName);
 
@@ -245,7 +309,9 @@ class UserSignatureService {
       if (effectiveUserId != null && _signatureCache.containsKey(effectiveUserId)) {
         return _signatureCache[effectiveUserId]!;
       }
-      if (!isGenericRole && effectiveName.isNotEmpty && _signatureCache.containsKey(effectiveName)) {
+      if (!isGenericRole &&
+          effectiveName.isNotEmpty &&
+          _signatureCache.containsKey(effectiveName)) {
         return _signatureCache[effectiveName]!;
       }
       if (_signatureCache.containsKey(cacheKey)) {
@@ -253,229 +319,247 @@ class UserSignatureService {
       }
     }
 
+    bool shouldCacheFallback = true;
+
     try {
       final db = await DatabaseHelper.instance.database;
 
-      // إذا لم يتم تمرير معرف المستخدم، نبحث عنه بذكاء في الجلسة وجدول المستخدمين
-      if (effectiveUserId == null && effectiveName.isNotEmpty) {
-        // 1. فحص المستخدم الحالي النشط في الجلسة أولاً
+      // إذا لم يُمرَّر userId نطابق بدقة تامة (دون contains أو LIKE الجزئي ودون نسبة الأدوار العامة للمستخدم الحالي)
+      if (effectiveUserId == null && effectiveName.isNotEmpty && !isGenericRole) {
+        final normEffective = effectiveName.toLowerCase();
+        final normStripped = strippedOfTitles.toLowerCase();
+
+        // 1. فحص المستخدم الحالي في الجلسة بالمطابقة التامة فقط
         try {
           if (Get.isRegistered<UserSessionService>()) {
             final sessionUser = UserSessionService.to.currentUser.value;
-            if (sessionUser != null && sessionUser.id != null && sessionUser.id! > 0) {
-              final sFullName = sessionUser.fullName.trim();
-              final sUsername = sessionUser.username.trim();
-              final sRole = sessionUser.role.name.toLowerCase();
-              if (sFullName == effectiveName ||
-                  sFullName == strippedOfTitles ||
-                  sUsername.toLowerCase() == effectiveName.toLowerCase() ||
-                  sUsername.toLowerCase() == strippedOfTitles.toLowerCase() ||
-                  sFullName.contains(strippedOfTitles) ||
-                  (strippedOfTitles.isNotEmpty && strippedOfTitles.contains(sFullName)) ||
-                  (isGenericRole && (
-                    (sRole == 'factorymanager' && (effectiveName.contains('مصنع') || userPosition.contains('مصنع'))) ||
-                    (sRole == 'qualitymanager' && (effectiveName.contains('مدير الجودة') || userPosition.contains('مدير الجودة'))) ||
-                    (sRole == 'qualitysupervisor' && (effectiveName.contains('مشرف') || userPosition.contains('مشرف')))
-                  ))) {
+            if (sessionUser != null &&
+                sessionUser.id != null &&
+                sessionUser.id! > 0) {
+              final sFullName = sessionUser.fullName.trim().toLowerCase();
+              final sUsername = sessionUser.username.trim().toLowerCase();
+              final matchesExact =
+                  (sFullName.isNotEmpty &&
+                      (sFullName == normEffective ||
+                          (normStripped.isNotEmpty && sFullName == normStripped))) ||
+                  (sUsername.isNotEmpty &&
+                      (sUsername == normEffective ||
+                          (normStripped.isNotEmpty && sUsername == normStripped)));
+              if (matchesExact) {
                 effectiveUserId = sessionUser.id;
-                if (effectiveName.isEmpty || isGenericRole) {
-                  effectiveName = sFullName;
-                }
+                effectiveName = sessionUser.fullName.trim();
               }
             }
           }
         } catch (_) {}
 
-        Future<void> resolveFromLocalDb() async {
-          // 2. البحث بالاسم الكامل (مع اللقب أو مجرداً) أو اسم المستخدم في جدول Users مع مراعاة الفرع
-          if (effectiveUserId == null) {
-            final orderBy = (branchId != null && branchId > 0)
-                ? '(CASE WHEN branch_id = $branchId THEN 0 ELSE 1 END), id ASC'
-                : 'id ASC';
-            final userRows = await db.query(
-              'Users',
-              columns: ['id', 'full_name', 'job_title', 'role'],
-              where: 'full_name LIKE ? OR full_name LIKE ? OR username = ? OR username = ?',
-              whereArgs: ['%$effectiveName%', '%$strippedOfTitles%', effectiveName, strippedOfTitles],
-              orderBy: orderBy,
-              limit: 1,
-            );
-            if (userRows.isNotEmpty) {
-              effectiveUserId = userRows.first['id'] as int?;
-              final dbFullName = userRows.first['full_name'] as String?;
-              if (dbFullName != null && dbFullName.trim().isNotEmpty) {
-                effectiveName = dbFullName.trim();
-              }
-            }
-          }
+        Future<void> resolveExactFromLocalDb() async {
+          if (effectiveUserId != null) return;
 
-          // 3. مطابقة الأدوار الوظيفية العامة (مثل "مشرف الجودة" أو "مفتش الجودة" أو "مدير الجودة" أو "مدير المصنع")
-          if (effectiveUserId == null) {
-            final textToSearch = '$userName $userPosition $cleanName'.toLowerCase();
-            String? targetRole;
-            String? arabicKeyword;
-            if (textToSearch.contains('مشرف') ||
-                textToSearch.contains('supervisor') ||
-                textToSearch.contains('مختبر') ||
-                textToSearch.contains('lab')) {
-              targetRole = 'qualitysupervisor';
-              arabicKeyword = 'مشرف';
-            } else if (textToSearch.contains('مفتش') ||
-                textToSearch.contains('أخصائي') ||
-                textToSearch.contains('منفذ') ||
-                textToSearch.contains('فاحص')) {
-              targetRole = 'qualityspecialist';
-              arabicKeyword = 'أخصائي';
-            } else if (textToSearch.contains('مدير الجودة') || textToSearch.contains('qualitymanager')) {
-              targetRole = 'qualitymanager';
-              arabicKeyword = 'مدير الجودة';
-            } else if (textToSearch.contains('مدير المصنع') || textToSearch.contains('مدير مصنع') || textToSearch.contains('مصنع')) {
-              targetRole = 'factorymanager';
-              arabicKeyword = 'مدير المصنع';
-            }
+          final candidateNames = <String>{
+            normEffective,
+            if (normStripped.isNotEmpty) normStripped,
+          }.toList();
 
-            if (targetRole != null) {
-              // نفضل أولاً المستخدم المناسب للفرع المحدد، ثم المستخدم الذي يملك توقيعاً مخصصاً محفوظاً ونشطاً
-              String orderBy = '';
+          final placeholders = List.filled(candidateNames.length, '?').join(',');
+          // لا نستبعد الحسابات المعطّلة (is_active = 0) عند البحث عن موقّع تاريخي
+          // حتى تبقى التواقيع الأصلية ظاهرة على التقارير المعتمدة قبل تعطيل الحساب.
+          final userRows = await db.rawQuery(
+            '''
+            SELECT id, full_name, branch_id, is_active
+            FROM Users
+            WHERE LOWER(TRIM(full_name)) IN ($placeholders)
+               OR LOWER(TRIM(username)) IN ($placeholders)
+            ORDER BY id ASC
+            ''',
+            [...candidateNames, ...candidateNames],
+          );
+
+          if (userRows.isNotEmpty) {
+            final rows = List<Map<String, Object?>>.from(userRows);
+            // ترتيب آمن برمجياً: الفرع المطابق أولاً، ثم الحساب النشط عند تشابه الاسم، ثم المعرّف
+            rows.sort((a, b) {
               if (branchId != null && branchId > 0) {
-                orderBy = '(CASE WHEN u.branch_id = $branchId THEN 0 ELSE 1 END), ';
+                final aBranch = (a['branch_id'] == branchId) ? 0 : 1;
+                final bBranch = (b['branch_id'] == branchId) ? 0 : 1;
+                if (aBranch != bBranch) return aBranch.compareTo(bBranch);
               }
-              orderBy += '(CASE WHEN s.id IS NOT NULL THEN 0 ELSE 1 END), u.id ASC';
-
-              final rawSql = '''
-                SELECT u.id, u.full_name
-                FROM Users u
-                LEFT JOIN user_signatures s ON u.id = s.user_id AND s.is_active = 1
-                WHERE (LOWER(u.role) = ? OR LOWER(u.role) LIKE ? OR u.role LIKE ? OR u.job_title LIKE ? OR u.job_title LIKE ?) AND u.is_active = 1
-                ORDER BY $orderBy
-                LIMIT 1
-              ''';
-              final roleRows = await db.rawQuery(
-                rawSql,
-                [targetRole, '%$targetRole%', '%$arabicKeyword%', '%$cleanName%', '%$arabicKeyword%'],
-              );
-              if (roleRows.isNotEmpty) {
-                effectiveUserId = roleRows.first['id'] as int?;
-                final dbName = roleRows.first['full_name'] as String?;
-                if (dbName != null && dbName.trim().isNotEmpty && (effectiveName.isEmpty || isGenericRole)) {
-                  effectiveName = dbName.trim();
-                }
-              }
+              final aActive = (a['is_active'] == 1 || a['is_active'] == true) ? 0 : 1;
+              final bActive = (b['is_active'] == 1 || b['is_active'] == true) ? 0 : 1;
+              if (aActive != bActive) return aActive.compareTo(bActive);
+              return ((a['id'] as int?) ?? 0).compareTo((b['id'] as int?) ?? 0);
+            });
+            effectiveUserId = rows.first['id'] as int?;
+            final dbFullName = rows.first['full_name'] as String?;
+            if (dbFullName != null && dbFullName.trim().isNotEmpty) {
+              effectiveName = dbFullName.trim();
             }
           }
         }
 
-        await resolveFromLocalDb();
+        await resolveExactFromLocalDb();
         if (effectiveUserId == null && !_signersSyncedInSession) {
           await _ensureSignersSyncedFromServer();
-          await resolveFromLocalDb();
+          await resolveExactFromLocalDb();
         }
       }
 
-      // البحث عن التوقيع المخصص (محلياً أولاً، ثم من السيرفر ليتزامن عبر الأجهزة)
+      // 2. البحث عن التوقيع المخصص للمعرّف المحدد بدقة
       final resolvedUserId = effectiveUserId;
       if (resolvedUserId != null) {
-        final customBytes = await getCustomUserSignatureBytes(resolvedUserId);
-        if (customBytes != null) {
-          _signatureCache[resolvedUserId] = customBytes;
-          if (!isGenericRole && effectiveName.isNotEmpty) _signatureCache[effectiveName] = customBytes;
-          _signatureCache[cacheKey] = customBytes;
-          return customBytes;
+        final lookup = await _fetchCustomSignatureInternal(
+          resolvedUserId,
+          forceRefresh: forceRefresh,
+        );
+        if (lookup.bytes != null) {
+          _storeCache(resolvedUserId, lookup.bytes!, userId: resolvedUserId);
+          if (!isGenericRole && effectiveName.isNotEmpty) {
+            _storeCache(effectiveName, lookup.bytes!, userId: resolvedUserId);
+          }
+          _storeCache(cacheKey, lookup.bytes!, userId: resolvedUserId);
+          return lookup.bytes!;
+        }
+        // إذا كان فشل الشبكة هو السبب في عدم العثور على التوقيع، لا نخزّن التوقيع
+        // الافتراضي المولّد في الكاش حتى يُجلب التوقيع الحقيقي عند عودة الاتصال.
+        if (lookup.hadNetworkError) {
+          shouldCacheFallback = false;
         }
       }
     } catch (e) {
+      shouldCacheFallback = false;
       debugPrint('Error loading signature from DB: $e');
     }
 
-    // إذا لم يسبق للمستخدم حفظ توقيع يدوي، نولد له توقيعاً انسيابياً شفافاً رسمياً
+    // توليد توقيع افتراضي شفاف رسمي عند عدم وجود توقيع مخصص محفوظ
     final generated = await generateDefaultTransparentSignature(
       signerName: effectiveName,
       signerPosition: userPosition,
     );
-    final resolvedUserIdForCache = effectiveUserId;
-    if (resolvedUserIdForCache != null) {
-      _signatureCache[resolvedUserIdForCache] = generated;
+    if (shouldCacheFallback) {
+      final resolvedUserIdForCache = effectiveUserId;
+      if (resolvedUserIdForCache != null) {
+        _storeCache(resolvedUserIdForCache, generated, userId: resolvedUserIdForCache);
+      }
+      if (!isGenericRole && effectiveName.isNotEmpty) {
+        _storeCache(effectiveName, generated, userId: resolvedUserIdForCache);
+      }
+      _storeCache(cacheKey, generated, userId: resolvedUserIdForCache);
     }
-    if (!isGenericRole && effectiveName.isNotEmpty) {
-      _signatureCache[effectiveName] = generated;
-    }
-    _signatureCache[cacheKey] = generated;
     return generated;
   }
 
-  /// حفظ أو تحديث توقيع يدوي لمستخدم
-  ///
-  /// يُحفظ التوقيع محلياً (SQLite) ثم يُرفع إلى السيرفر (SQL Server) ليظهر
-  /// على جميع الأجهزة. يُرجِع `true` عند نجاح المزامنة مع السيرفر، و`false`
-  /// إذا حُفظ محلياً فقط (السيرفر غير متاح).
-  /// ملاحظة: التوقيع يُدخله المستخدم لنفسه فقط من شاشة الإعدادات.
-  Future<bool> saveUserSignature({
+  /// التحقق من صلاحية إدارة التوقيع للمستخدم الحالي (دفاع متعمق داخل الخدمة - fail-closed)
+  void _assertCanManageOwnSignature(int userId) {
+    if (!Get.isRegistered<UserSessionService>()) return;
+    final session = UserSessionService.to;
+    final current = session.currentUser.value;
+    if (current == null || current.id == null || current.id! <= 0) {
+      throw Exception('يجب تسجيل الدخول أولاً لإدارة التوقيع الرقمي');
+    }
+    if (current.id != userId) {
+      throw Exception('لا يمكنك تعديل أو حذف توقيع مستخدم آخر');
+    }
+    if (!session.canManageSignature) {
+      throw Exception('لا تملك صلاحية إدارة التوقيع الرقمي في حسابك الحالي');
+    }
+  }
+
+  /// حفظ أو تحديث توقيع يدوي لمستخدم مع إرجاع نتيجة المزامنة الدقيقة
+  Future<SignatureWriteResult> saveUserSignatureWithResult({
     required int userId,
     required Uint8List pngBytes,
     String signatureType = 'drawn_png',
   }) async {
+    _assertCanManageOwnSignature(userId);
+
+    if (pngBytes.isEmpty) {
+      throw Exception('ملف التوقيع فارغ');
+    }
+    if (pngBytes.length > maxSignatureFileBytes) {
+      throw Exception('حجم صورة التوقيع يتجاوز الحد المسموح به (2 ميجابايت)');
+    }
+    if (!isPngBytes(pngBytes)) {
+      throw Exception('صيغة التوقيع غير صالحة — يجب أن تكون صورة PNG سليمة');
+    }
+
     final db = await DatabaseHelper.instance.database;
     final now = DateTime.now().toIso8601String();
     final base64Str = base64Encode(pngBytes);
     final hash = computeHash(pngBytes);
 
-    // إلغاء تفعيل أي توقيعات قديمة للمستخدم
-    await db.update(
-      'user_signatures',
-      {'is_active': 0, 'updated_at': now},
-      where: 'user_id = ?',
-      whereArgs: [userId],
-    );
-
-    // ضمان وجود صف للمستخدم في الجدول المحلي Users قبل الإدراج، لتفادي خرق قيد
-    // المفتاح الأجنبي (FOREIGN KEY) في حال عدم مزامنة المستخدم محلياً بعد
+    // ضمان وجود صف المستخدم قبل بدء المعاملة لتفادي خرق قيد المفتاح الأجنبي
     await _ensureLocalUserRow(userId);
 
-    // إدراج التوقيع الجديد
-    await db.insert('user_signatures', {
-      'user_id': userId,
-      'signature_type': signatureType,
-      'signature_data': base64Str,
-      'signature_hash': hash,
-      'is_active': 1,
-      'created_at': now,
-      'updated_at': now,
+    // حفظ محلي ذري (Transaction) لضمان عدم ضياع التوقيع القديم إذا فشل الإدراج الجديد
+    await db.transaction((txn) async {
+      await txn.update(
+        'user_signatures',
+        {'is_active': 0, 'updated_at': now},
+        where: 'user_id = ?',
+        whereArgs: [userId],
+      );
+
+      await txn.insert('user_signatures', {
+        'user_id': userId,
+        'signature_type': signatureType,
+        'signature_data': base64Str,
+        'signature_hash': hash,
+        'is_active': 1,
+        'created_at': now,
+        'updated_at': now,
+      });
+
+      final savedRows = await txn.query(
+        'user_signatures',
+        columns: ['id'],
+        where: 'user_id = ? AND is_active = 1',
+        whereArgs: [userId],
+        orderBy: 'id DESC',
+        limit: 1,
+      );
+      if (savedRows.isEmpty) {
+        throw Exception('تعذر التحقق من حفظ التوقيع الرقمي في قاعدة البيانات المحلية');
+      }
     });
 
-    // مسح الذاكرة المؤقتة بالكامل لضمان تحديث التوقيع الجديد فوراً في كافة الواجهات والتقارير
-    _signatureCache.clear();
-    _signatureCache[userId] = pngBytes;
+    // تحديث كاش هذا المستخدم فقط
+    clearCacheForUser(userId);
+    _storeCache(userId, pngBytes, userId: userId);
+    _syncedUsersInSession.add(userId);
 
-    final savedRows = await db.query(
-      'user_signatures',
-      columns: ['id'],
-      where: 'user_id = ? AND is_active = 1',
-      whereArgs: [userId],
-      orderBy: 'id DESC',
-      limit: 1,
-    );
-    if (savedRows.isEmpty) {
-      throw Exception('Signature was not stored for user id $userId');
-    }
-
-    // مزامنة التوقيع مع السيرفر (SQL Server) ليظهر على جميع الأجهزة.
-    // endpoint التوقيع يعمل مع المستخدم المسجّل دخوله حالياً فقط، لذلك يُرفع
-    // التوقيع حصراً عند مطابقته للمستخدم الحالي (إدخال التوقيع من الإعدادات).
-    return await _uploadSignatureToServer(
+    // مزامنة التوقيع مع السيرفر
+    return await _uploadSignatureToServerWithResult(
       userId: userId,
       base64Str: base64Str,
+      signatureHash: hash,
       signatureType: signatureType,
     );
   }
 
-  /// التأكد من وجود صف للمستخدم في الجدول المحلي Users قبل كتابة أي سجل مرتبط به،
-  /// لمنع خرق قيد المفتاح الأجنبي (FOREIGN KEY) عند تأخر مزامنة المستخدم محلياً.
+  /// حفظ أو تحديث توقيع يدوي لمستخدم
+  /// يُرجع `true` فقط عند نجاح المزامنة الفعلية مع السيرفر.
+  Future<bool> saveUserSignature({
+    required int userId,
+    required Uint8List pngBytes,
+    String signatureType = 'drawn_png',
+  }) async {
+    final result = await saveUserSignatureWithResult(
+      userId: userId,
+      pngBytes: pngBytes,
+      signatureType: signatureType,
+    );
+    return result.isSynced;
+  }
+
+  /// التأكد من وجود صف للمستخدم في الجدول المحلي Users قبل كتابة أي سجل مرتبط به
   Future<void> _ensureLocalUserRow(int userId) async {
     try {
-      final sessionUser = UserSessionService.to.currentUser.value;
-      if (sessionUser != null && sessionUser.id == userId) {
-        await UserDatabaseService.instance.upsertServerUser(sessionUser);
-        return;
+      if (Get.isRegistered<UserSessionService>()) {
+        final sessionUser = UserSessionService.to.currentUser.value;
+        if (sessionUser != null && sessionUser.id == userId) {
+          await UserDatabaseService.instance.upsertServerUser(sessionUser);
+          return;
+        }
       }
       await UserDatabaseService.instance.ensurePlaceholderUser(userId);
     } catch (e) {
@@ -483,118 +567,175 @@ class UserSignatureService {
     }
   }
 
-  /// رفع توقيع المستخدم الحالي إلى السيرفر وإرجاع نتيجة المزامنة (يدعم طابور المزامنة أوفلاين)
-  Future<bool> _uploadSignatureToServer({
+  /// رفع توقيع المستخدم الحالي إلى السيرفر وإرجاع حالة المزامنة الدقيقة
+  Future<SignatureWriteResult> _uploadSignatureToServerWithResult({
     required int userId,
     required String base64Str,
+    required String signatureHash,
     required String signatureType,
   }) async {
     try {
-      if (!Get.isRegistered<AuthApiService>() || !Get.isRegistered<UserSessionService>()) {
-        return false;
+      if (!Get.isRegistered<AuthApiService>() ||
+          !Get.isRegistered<UserSessionService>()) {
+        return const SignatureWriteResult(
+          status: SignatureSyncStatus.failed,
+          message: 'خدمة المزامنة غير مهيأة حالياً',
+        );
       }
       final sessionUserId = UserSessionService.to.currentUser.value?.id;
       if (sessionUserId == null || sessionUserId <= 0 || sessionUserId != userId) {
-        // التوقيع لمستخدم آخر — غير مسموح برفعه (قاصر على المستخدم نفسه)
-        return false;
+        return const SignatureWriteResult(
+          status: SignatureSyncStatus.failed,
+          message: 'غير مسموح برفع توقيع لمستخدم آخر',
+        );
       }
-      return await AuthApiService.to.saveSignature(
+      return await AuthApiService.to.saveSignatureWithResult(
         base64Str,
         signatureType: signatureType,
-        signatureHash: computeHash(base64Decode(base64Str.contains(',') ? base64Str.split(',').last : base64Str)),
+        signatureHash: signatureHash,
         userId: userId,
       );
     } catch (e) {
       debugPrint('Failed to upload signature to server: $e');
-      return false;
+      return SignatureWriteResult(
+        status: SignatureSyncStatus.failed,
+        message: 'فشلت مزامنة التوقيع مع السيرفر',
+      );
     }
   }
 
-  /// مزامنة توقيع المستخدم من السيرفر وحفظه في SQLite والذاكرة المؤقتة
+  /// مزامنة توقيع المستخدم من السيرفر وحفظه (أو تعطيل النسخة المحلية إذا حُذف على السيرفر)
   Future<void> syncUserSignatureFromServer(int userId) async {
-    try {
-      if (userId <= 0 || !Get.isRegistered<AuthApiService>()) return;
-      final sigData = await AuthApiService.to.getUserSignature(userId);
-      if (sigData != null && sigData.isNotEmpty) {
-        final clean = sigData.contains(',') ? sigData.split(',').last : sigData;
-        final bytes = base64Decode(clean);
-        final hash = computeHash(bytes);
-        final db = await DatabaseHelper.instance.database;
-        final now = DateTime.now().toIso8601String();
+    if (userId <= 0 || !Get.isRegistered<AuthApiService>()) return;
 
-        await _ensureLocalUserRow(userId);
+    final existing = _inFlightSyncs[userId];
+    if (existing != null) {
+      await existing;
+      return;
+    }
 
-        final existing = await db.query(
-          'user_signatures',
-          columns: ['id'],
-          where: 'user_id = ? AND is_active = 1',
-          whereArgs: [userId],
-          limit: 1,
-        );
-
-        if (existing.isEmpty) {
-          await db.insert('user_signatures', {
-            'user_id': userId,
-            'signature_type': 'drawn_png',
-            'signature_data': clean,
-            'signature_hash': hash,
-            'is_active': 1,
-            'created_at': now,
-            'updated_at': now,
-          });
-        } else {
-          await db.update(
-            'user_signatures',
-            {
-              'signature_data': clean,
-              'signature_hash': hash,
-              'is_active': 1,
-              'updated_at': now,
-            },
-            where: 'id = ?',
-            whereArgs: [existing.first['id']],
+    final future = () async {
+      try {
+        final result = await AuthApiService.to.getUserSignatureResult(userId);
+        if (result.isFound) {
+          final clean = result.signatureData!.contains(',')
+              ? result.signatureData!.split(',').last.trim()
+              : result.signatureData!.trim();
+          final bytes = base64Decode(clean);
+          if (!isSupportedImageBytes(bytes)) {
+            debugPrint('Rejected invalid signature bytes from server for user $userId');
+            return;
+          }
+          if (!verifySignatureHash(bytes, result.signatureHash)) {
+            debugPrint('Signature hash mismatch from server for user $userId');
+            return;
+          }
+          await _cacheServerSignatureLocally(
+            userId,
+            clean,
+            bytes,
+            signatureType: result.signatureType ?? 'drawn_png',
           );
+          clearCacheForUser(userId);
+          _storeCache(userId, bytes, userId: userId);
+          _syncedUsersInSession.add(userId);
+        } else if (result.isNotFound) {
+          // السيرفر أكد عدم وجود توقيع نشط — نعطّل النسخة المحلية القديمة
+          await _deactivateLocalSignature(userId);
+          clearCacheForUser(userId);
+          _syncedUsersInSession.add(userId);
         }
-
-        _signatureCache[userId] = bytes;
+      } catch (e) {
+        debugPrint('Error syncing user signature from server: $e');
+      } finally {
+        _inFlightSyncs.remove(userId);
       }
+    }();
+
+    _inFlightSyncs[userId] = future;
+    await future;
+  }
+
+  Future<void> _deactivateLocalSignature(int userId) async {
+    try {
+      final db = await DatabaseHelper.instance.database;
+      final now = DateTime.now().toIso8601String();
+      await db.update(
+        'user_signatures',
+        {'is_active': 0, 'updated_at': now},
+        where: 'user_id = ? AND is_active = 1',
+        whereArgs: [userId],
+      );
     } catch (e) {
-      debugPrint('Error syncing user signature from server: $e');
+      debugPrint('Error deactivating local signature: $e');
     }
   }
 
   /// جلب التوقيع المخصص المحفوظ للمستخدم فقط إن وُجد (دون توليد افتراضي)
-  ///
-  /// للمستخدمين الآخرين: يتحقق من السيرفر أولاً مرة واحدة في الجلسة لضمان جلب أحدث
-  /// توقيع محدّث عبر الأجهزة، ثم يحدّث SQLite المحلي، ويعود إلى SQLite المحلي عند انقطاع الاتصال.
-  Future<Uint8List?> getCustomUserSignatureBytes(int userId) async {
-    if (_signatureCache.containsKey(userId)) {
-      return _signatureCache[userId];
+  Future<Uint8List?> getCustomUserSignatureBytes(
+    int userId, {
+    bool forceRefresh = false,
+  }) async {
+    final res = await _fetchCustomSignatureInternal(
+      userId,
+      forceRefresh: forceRefresh,
+    );
+    return res.bytes;
+  }
+
+  Future<_SignatureLookupResult> _fetchCustomSignatureInternal(
+    int userId, {
+    bool forceRefresh = false,
+  }) async {
+    if (!forceRefresh && _signatureCache.containsKey(userId)) {
+      return _SignatureLookupResult(bytes: _signatureCache[userId]);
     }
 
-    final sessionUserId = Get.isRegistered<UserSessionService>()
-        ? UserSessionService.to.currentUser.value?.id
-        : null;
-    final bool isOtherUserUnsynced = sessionUserId != userId && !_syncedUsersInSession.contains(userId);
+    bool hadNetworkError = false;
+    final bool shouldCheckServer =
+        (forceRefresh || !_syncedUsersInSession.contains(userId)) &&
+        Get.isRegistered<AuthApiService>();
 
-    // 1. إذا كان التوقيع لمستخدم آخر ولم يُزامَن في هذه الجلسة بعد، نتحقق من السيرفر أولاً لمنع الكاش القديم
-    if (isOtherUserUnsynced && Get.isRegistered<AuthApiService>()) {
+    // 1. التحقق من السيرفر أولاً (للمستخدم الحالي وللمستخدمين الآخرين) لضمان أحدث حالة
+    if (shouldCheckServer) {
       try {
-        final sigData = await AuthApiService.to.getUserSignature(userId);
-        _syncedUsersInSession.add(userId);
-        if (sigData != null && sigData.isNotEmpty) {
-          final clean = sigData.contains(',') ? sigData.split(',').last : sigData;
+        final result = await AuthApiService.to.getUserSignatureResult(userId);
+        if (result.isFound) {
+          final clean = result.signatureData!.contains(',')
+              ? result.signatureData!.split(',').last.trim()
+              : result.signatureData!.trim();
           final bytes = base64Decode(clean);
-          _signatureCache[userId] = bytes;
-          await _cacheServerSignatureLocally(userId, clean, bytes);
-          return bytes;
+          if (isSupportedImageBytes(bytes) &&
+              verifySignatureHash(bytes, result.signatureHash)) {
+            await _cacheServerSignatureLocally(
+              userId,
+              clean,
+              bytes,
+              signatureType: result.signatureType ?? 'drawn_png',
+            );
+            _storeCache(userId, bytes, userId: userId);
+            _syncedUsersInSession.add(userId);
+            return _SignatureLookupResult(bytes: bytes);
+          } else {
+            debugPrint('Server signature failed validation/hash for user $userId');
+            hadNetworkError = true;
+          }
+        } else if (result.isNotFound) {
+          // السيرفر أكد حذف/عدم وجود التوقيع: نعطل المحلي ولا نعرضه أبداً
+          await _deactivateLocalSignature(userId);
+          clearCacheForUser(userId);
+          _syncedUsersInSession.add(userId);
+          return const _SignatureLookupResult(bytes: null, confirmedNotFound: true);
+        } else {
+          hadNetworkError = true;
         }
       } catch (e) {
+        hadNetworkError = true;
         debugPrint('Server signature check skipped (offline/error): $e');
       }
     }
 
-    // 2. البحث في قاعدة البيانات المحلية SQLite
+    // 2. البحث في قاعدة البيانات المحلية SQLite (عند انقطاع الاتصال أو إذا تم التحقق مسبقاً)
     try {
       final db = await DatabaseHelper.instance.database;
       final rows = await db.query(
@@ -607,55 +748,59 @@ class UserSignatureService {
 
       if (rows.isNotEmpty) {
         final dataStr = rows.first['signature_data'] as String;
-        final clean = dataStr.contains(',') ? dataStr.split(',').last : dataStr;
+        final storedHash = rows.first['signature_hash'] as String?;
+        final clean = dataStr.contains(',')
+            ? dataStr.split(',').last.trim()
+            : dataStr.trim();
         final bytes = base64Decode(clean);
-        _signatureCache[userId] = bytes;
-        return bytes;
+
+        if (!isSupportedImageBytes(bytes)) {
+          debugPrint('Local signature has invalid image header for user $userId');
+          return _SignatureLookupResult(bytes: null, hadNetworkError: hadNetworkError);
+        }
+        if (!verifySignatureHash(bytes, storedHash)) {
+          debugPrint('Local signature SHA-256 mismatch for user $userId — possible tampering');
+          return _SignatureLookupResult(bytes: null, hadNetworkError: hadNetworkError);
+        }
+
+        _storeCache(userId, bytes, userId: userId);
+        return _SignatureLookupResult(bytes: bytes, hadNetworkError: hadNetworkError);
       }
     } catch (e) {
       debugPrint('Error loading custom signature from DB: $e');
     }
 
-    // 3. إن لم يوجد التوقيع محلياً، يُطلَب من السيرفر (مزامنة تنازلية)
-    if (!_syncedUsersInSession.contains(userId) && Get.isRegistered<AuthApiService>()) {
-      try {
-        final sigData = await AuthApiService.to.getUserSignature(userId);
-        _syncedUsersInSession.add(userId);
-        if (sigData != null && sigData.isNotEmpty) {
-          final clean = sigData.contains(',') ? sigData.split(',').last : sigData;
-          final bytes = base64Decode(clean);
-          _signatureCache[userId] = bytes;
-          await _cacheServerSignatureLocally(userId, clean, bytes);
-          return bytes;
-        }
-      } catch (e) {
-        debugPrint('Failed to fetch signature from server: $e');
-      }
-    }
-    return null;
+    return _SignatureLookupResult(bytes: null, hadNetworkError: hadNetworkError);
   }
 
-  /// تحديث التوقيع المحفوظ في SQLite المحلي بنسخة السيرفر الحديثة
-  Future<void> _cacheServerSignatureLocally(int userId, String cleanBase64, Uint8List bytes) async {
+  /// تحديث التوقيع المحفوظ في SQLite المحلي بنسخة السيرفر الحديثة داخل Transaction
+  Future<void> _cacheServerSignatureLocally(
+    int userId,
+    String cleanBase64,
+    Uint8List bytes, {
+    String signatureType = 'drawn_png',
+  }) async {
     try {
       final db = await DatabaseHelper.instance.database;
       final now = DateTime.now().toIso8601String();
       final hash = computeHash(bytes);
       await _ensureLocalUserRow(userId);
-      await db.update(
-        'user_signatures',
-        {'is_active': 0, 'updated_at': now},
-        where: 'user_id = ?',
-        whereArgs: [userId],
-      );
-      await db.insert('user_signatures', {
-        'user_id': userId,
-        'signature_type': 'drawn_png',
-        'signature_data': cleanBase64,
-        'signature_hash': hash,
-        'is_active': 1,
-        'created_at': now,
-        'updated_at': now,
+      await db.transaction((txn) async {
+        await txn.update(
+          'user_signatures',
+          {'is_active': 0, 'updated_at': now},
+          where: 'user_id = ?',
+          whereArgs: [userId],
+        );
+        await txn.insert('user_signatures', {
+          'user_id': userId,
+          'signature_type': signatureType,
+          'signature_data': cleanBase64,
+          'signature_hash': hash,
+          'is_active': 1,
+          'created_at': now,
+          'updated_at': now,
+        });
       });
     } catch (e) {
       debugPrint('Error caching signature to local SQLite: $e');
@@ -668,38 +813,60 @@ class UserSignatureService {
     return bytes != null;
   }
 
-  /// حذف أو استعادة التوقيع الافتراضي للمستخدم
-  Future<void> deleteUserSignature(int userId) async {
+  /// حذف أو استعادة التوقيع الافتراضي للمستخدم مع إرجاع نتيجة المزامنة الدقيقة
+  Future<SignatureWriteResult> deleteUserSignatureWithResult(int userId) async {
+    _assertCanManageOwnSignature(userId);
+
+    await _deactivateLocalSignature(userId);
+    clearCacheForUser(userId);
+    _syncedUsersInSession.add(userId);
+
     try {
-      final db = await DatabaseHelper.instance.database;
-      final now = DateTime.now().toIso8601String();
-      await db.update(
-        'user_signatures',
-        {'is_active': 0, 'updated_at': now},
-        where: 'user_id = ?',
-        whereArgs: [userId],
-      );
-
-      // مزامنة الاستعادة مع السيرفر ليعود التوقيع الافتراضي على جميع الأجهزة (يدعم طابور المزامنة)
-      try {
-        if (Get.isRegistered<AuthApiService>() && Get.isRegistered<UserSessionService>()) {
-          final sessionUserId = UserSessionService.to.currentUser.value?.id;
-          if (sessionUserId != null && sessionUserId == userId) {
-            await AuthApiService.to.deleteSignature(userId: userId);
-          }
+      if (Get.isRegistered<AuthApiService>() &&
+          Get.isRegistered<UserSessionService>()) {
+        final sessionUserId = UserSessionService.to.currentUser.value?.id;
+        if (sessionUserId != null && sessionUserId == userId) {
+          return await AuthApiService.to.deleteSignatureWithResult(userId: userId);
         }
-      } catch (e) {
-        debugPrint('Failed to delete signature from server: $e');
       }
-
-      clearCache();
+      return const SignatureWriteResult(
+        status: SignatureSyncStatus.failed,
+        message: 'خدمة المزامنة غير مهيأة حالياً',
+      );
     } catch (e) {
-      debugPrint('Error deleting user signature: $e');
+      debugPrint('Failed to delete signature from server: $e');
+      return const SignatureWriteResult(
+        status: SignatureSyncStatus.failed,
+        message: 'فشلت مزامنة حذف التوقيع مع السيرفر',
+      );
     }
   }
 
-  /// فحص وتحجيم أي صورة توقيع مرفوعة إلى أبعاد قياسية (أقصى 600×240) بصيغة PNG شفافة
-  Future<Uint8List?> _normalizeSignaturePngBytes(Uint8List rawBytes) async {
+  /// حذف أو استعادة التوقيع الافتراضي للمستخدم
+  Future<bool> deleteUserSignature(int userId) async {
+    final result = await deleteUserSignatureWithResult(userId);
+    return result.isSynced;
+  }
+
+  /// فحص وتحجيم أي صورة توقيع مرفوعة إلى أبعاد قياسية (أقصى 600×240) بصيغة PNG
+  Future<Uint8List?> _normalizeSignaturePngBytes(
+    Uint8List rawBytes, {
+    bool requirePng = false,
+  }) async {
+    if (rawBytes.isEmpty) {
+      throw Exception('ملف الصورة فارغ');
+    }
+    if (rawBytes.length > maxSignatureFileBytes) {
+      throw Exception('حجم الصورة يتجاوز الحد المسموح به (2 ميجابايت)');
+    }
+    if (requirePng ? !isPngBytes(rawBytes) : !isSupportedImageBytes(rawBytes)) {
+      throw Exception(
+        requirePng
+            ? 'الملف المحدد ليس صورة PNG صالحة'
+            : 'صيغة الصورة غير مدعومة (المسموح: PNG / JPG / WebP)',
+      );
+    }
+
     try {
       final codec = await ui.instantiateImageCodec(rawBytes);
       final frame = await codec.getNextFrame();
@@ -710,7 +877,8 @@ class UserSignatureService {
 
       if (srcImage.width <= maxWidth && srcImage.height <= maxHeight) {
         final byteData = await srcImage.toByteData(format: ui.ImageByteFormat.png);
-        return byteData?.buffer.asUint8List() ?? rawBytes;
+        final out = byteData?.buffer.asUint8List();
+        return (out != null && out.isNotEmpty) ? out : rawBytes;
       }
 
       final double scaleX = maxWidth / srcImage.width;
@@ -726,55 +894,64 @@ class UserSignatureService {
       );
       final resizedFrame = await resizedCodec.getNextFrame();
       final byteData = await resizedFrame.image.toByteData(format: ui.ImageByteFormat.png);
-      return byteData?.buffer.asUint8List() ?? rawBytes;
+      final out = byteData?.buffer.asUint8List();
+      return (out != null && out.isNotEmpty) ? out : rawBytes;
     } catch (e) {
       debugPrint('Invalid or corrupt signature image file: $e');
-      return null;
+      throw Exception('ملف الصورة تالف أو غير صالح للقراءة');
     }
   }
 
-  /// رفع صورة توقيع بصيغة PNG من ملفات الجهاز (معزولة الخلفية)
+  /// رفع صورة توقيع بصيغة PNG من ملفات الجهاز
   Future<Uint8List?> pickSignaturePngFromDevice() async {
-    try {
-      final result = await FilePicker.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['png'],
-        withData: true,
-      );
-      if (result != null && result.files.isNotEmpty) {
-        final file = result.files.first;
-        Uint8List? rawBytes;
-        if (file.bytes != null) {
-          rawBytes = file.bytes!;
-        } else if (file.path != null) {
-          rawBytes = await File(file.path!).readAsBytes();
-        }
-        if (rawBytes != null) {
-          return await _normalizeSignaturePngBytes(rawBytes);
-        }
-      }
-    } catch (e) {
-      debugPrint('Error picking PNG signature via FilePicker: $e');
+    final result = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['png'],
+      withData: true,
+    );
+    if (result == null || result.files.isEmpty) return null;
+
+    final file = result.files.first;
+    if (file.size > maxSignatureFileBytes) {
+      throw Exception('حجم الصورة يتجاوز الحد المسموح به (2 ميجابايت)');
     }
-    return null;
+    Uint8List? rawBytes;
+    if (file.bytes != null) {
+      rawBytes = file.bytes!;
+    } else if (file.path != null) {
+      final f = File(file.path!);
+      if (await f.length() > maxSignatureFileBytes) {
+        throw Exception('حجم الصورة يتجاوز الحد المسموح به (2 ميجابايت)');
+      }
+      rawBytes = await f.readAsBytes();
+    }
+    if (rawBytes == null) return null;
+    return await _normalizeSignaturePngBytes(rawBytes, requirePng: true);
   }
 
   /// اختيار صورة التوقيع من معرض الصور بالجهاز
   Future<Uint8List?> pickSignatureImageFromGallery() async {
-    try {
-      final picker = ImagePicker();
-      final picked = await picker.pickImage(
-        source: ImageSource.gallery,
-        maxWidth: 800,
-        maxHeight: 400,
-      );
-      if (picked != null) {
-        final rawBytes = await picked.readAsBytes();
-        return await _normalizeSignaturePngBytes(rawBytes);
-      }
-    } catch (e) {
-      debugPrint('Error picking signature via ImagePicker: $e');
-    }
-    return null;
+    final picker = ImagePicker();
+    final picked = await picker.pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 800,
+      maxHeight: 400,
+    );
+    if (picked == null) return null;
+
+    final rawBytes = await picked.readAsBytes();
+    return await _normalizeSignaturePngBytes(rawBytes, requirePng: false);
   }
+}
+
+class _SignatureLookupResult {
+  final Uint8List? bytes;
+  final bool hadNetworkError;
+  final bool confirmedNotFound;
+
+  const _SignatureLookupResult({
+    this.bytes,
+    this.hadNetworkError = false,
+    this.confirmedNotFound = false,
+  });
 }

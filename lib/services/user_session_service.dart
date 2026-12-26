@@ -197,12 +197,21 @@ class UserSessionService extends GetxService {
 
   /// تسجيل الخروج
   Future<void> logout() async {
+    final previousUsername = currentUser.value?.username;
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('active_user_id');
     await prefs.remove('active_username');
     await prefs.remove('active_role');
     await prefs.remove('active_fullname');
     await prefs.remove('active_user_json');
+    await prefs.remove('hasLoggedInBefore');
+    await prefs.remove('dr_templates_last_sync_at');
+
+    if (Get.isRegistered<AuthApiService>() &&
+        previousUsername != null &&
+        previousUsername.trim().isNotEmpty) {
+      await AuthApiService.to.clearOfflineCache(username: previousUsername);
+    }
 
     currentUser.value = null;
     isLoggedIn.value = false;
@@ -219,6 +228,7 @@ class UserSessionService extends GetxService {
     if (Get.isRegistered<NotificationService>()) {
       NotificationService.to.clearOnLogout();
     }
+    UserSignatureService.instance.clearCache();
 
     Get.offAllNamed(AppRoutes.login);
   }
@@ -602,14 +612,12 @@ class UserSessionService extends GetxService {
     return canExportPdf;
   }
 
-  /// التحقق من امتلاك صلاحية محددة بكود الصلاحية
+  /// التحقق من امتلاك صلاحية محددة بكود الصلاحية (fail-closed عند غياب جلسة نشطة)
   bool hasPermissionCode(String permCode) {
     if (currentUser.value != null) {
       return currentUser.value!.hasPermissionCode(permCode);
     }
-    // في غياب جلسة نشطة تُطبَّق نفس قاعدة الإدارة العليا الموحّدة في النموذج
-    // (مسؤول النظام + المدير العام) لتفادي الازدواجية بين طبقتي التحقق.
-    return isGeneralManager;
+    return false;
   }
 
   // Getters مساعدة للأدوار الأساسية
@@ -641,17 +649,21 @@ class UserSessionService extends GetxService {
 
   /// التحقق من صلاحية اعتماد أو رفض تقرير يتبع لفرع معين
   bool canApproveBranchData(int? dataBranchId) {
+    if (currentUser.value == null || !isLoggedIn.value) return false;
     if (isAdmin || isGeneralManager) return true;
     // مدير الجودة العام غير المقيد بفرع يعتمد كافة المصانع
     if (isQualityManager && (assignedBranchId == null || assignedBranchId == 0)) {
       return true;
     }
-    // مدير المصنع المقيد بفرع: مسموح له فقط بمصنعه
+    // المستخدم المقيد بفرع: مسموح له فقط بمصنعه
     if (isBranchRestricted) {
       final effectiveDataBranch = (dataBranchId == null || dataBranchId == 0) ? 1 : dataBranchId;
       return assignedBranchId == effectiveDataBranch;
     }
-    return true;
+    // fail-closed: المستخدم غير المقيد بفرع يجب أن يمتلك فعلياً إحدى صلاحيات الاعتماد
+    return hasPermissionCode(SystemPermissions.approveQSupervisor) ||
+        hasPermissionCode(SystemPermissions.approveQM) ||
+        hasPermissionCode(SystemPermissions.approveGM);
   }
 
   // الصلاحيات الدقيقة: تعتمد حصراً على مصفوفة الصلاحيات المحددة للدور في قاعدة البيانات أو الإدارة العليا
@@ -792,6 +804,24 @@ class UserSessionService extends GetxService {
   String get roleTitle => currentUser.value?.displayRoleTitle ?? (roleLabels[currentRole.value] ?? '');
 
   /// اسم الموقّع منسقاً مع الصفة الوظيفية بدون أي تكرار للأقواس أو الصفات
+  /// التحقق من تطابق اسم الموقّع مع المستخدم النشط بدقة تامة (دون مطابقة جزئية قد تنسب توقيعاً خاطئاً)
+  bool matchesSignerName(String? signerName) {
+    final raw = (signerName ?? '').trim();
+    final user = currentUser.value;
+    if (raw.isEmpty || user == null || user.id == null || user.id! <= 0) {
+      return false;
+    }
+    final normRaw = raw.toLowerCase();
+    final formatted = formattedSignerName.trim().toLowerCase();
+    final displayName = currentUserName.value.trim().toLowerCase();
+    final fullName = user.fullName.trim().toLowerCase();
+    final username = user.username.trim().toLowerCase();
+    return (formatted.isNotEmpty && normRaw == formatted) ||
+        (displayName.isNotEmpty && normRaw == displayName) ||
+        (fullName.isNotEmpty && normRaw == fullName) ||
+        (username.isNotEmpty && normRaw == username);
+  }
+
   String get formattedSignerName {
     final rawName = currentUserName.value.trim();
     final role = roleTitle.trim();

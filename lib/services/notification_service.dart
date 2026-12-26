@@ -116,7 +116,8 @@ class NotificationService extends GetxService {
       return session.canViewReports || session.canViewHealthReports || session.hasAnySpecificDynamicReportViewPermission;
     }
 
-    return true;
+    // fail-closed لفئات التقارير غير المعروفة؛ نسمح فقط بالإشعار العام الفارغ
+    return cat.isEmpty;
   }
 
   Future<void> loadNotifications({bool silent = false}) async {

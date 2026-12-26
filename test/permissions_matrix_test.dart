@@ -473,11 +473,20 @@ void main() {
       expect(cleaned, contains(SystemPermissions.manageProducts));
     });
 
-    test('migratePermissions يحافظ على صلاحيات دور نظامي نظيف', () {
+    test('migratePermissions يحافظ على صلاحيات دور نظامي نظيف ويزيل الأكواد القديمة الشاملة', () {
       final clean = _role('food_safety_engineer').permissions;
       final migrated = SystemPermissions.migratePermissions(clean);
-      // الدور النظيف لا يتغير جوهرياً (قد تضاف manageSignature/changePassword)
-      expect(migrated, containsAll(clean));
+      const legacyBroadCodes = [
+        SystemPermissions.createHygieneReports,
+        SystemPermissions.fillHealthReports,
+        SystemPermissions.viewHealthReports,
+      ];
+      final expectedKept =
+          clean.where((p) => !legacyBroadCodes.contains(p)).toList();
+      expect(migrated, containsAll(expectedKept));
+      for (final legacy in legacyBroadCodes) {
+        expect(migrated, isNot(contains(legacy)));
+      }
     });
   });
 

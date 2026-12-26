@@ -366,7 +366,10 @@ class DynamicReportsApiService extends GetxService {
         'values': values,
       };
     }
-    return await DatabaseHelper.instance.getLocalDynamicReportRecordWithValues(id);
+    if (response.isNetworkError) {
+      return await DatabaseHelper.instance.getLocalDynamicReportRecordWithValues(id);
+    }
+    return null;
   }
 
   // --- Template CRUD ---

@@ -25,13 +25,14 @@ class DailyWorkersCommitmentController extends GetxController {
   final branches = <BranchModel>[].obs;
 
   final searchController = TextEditingController();
+  Worker? _branchWorker;
 
   @override
   void onInit() {
     super.onInit();
     _initBranchFilter();
     if (Get.isRegistered<UserSessionService>()) {
-      ever(UserSessionService.to.activeBranchFilter, (branchId) {
+      _branchWorker = ever(UserSessionService.to.activeBranchFilter, (branchId) {
         selectedBranchId.value = branchId;
         loadData();
       });
@@ -217,6 +218,7 @@ class DailyWorkersCommitmentController extends GetxController {
 
   @override
   void onClose() {
+    _branchWorker?.dispose();
     searchController.dispose();
     super.onClose();
   }

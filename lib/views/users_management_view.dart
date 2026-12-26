@@ -7,6 +7,7 @@ import '../services/roles_database_service.dart';
 import '../services/user_database_service.dart';
 import '../services/user_session_service.dart';
 import '../services/user_signature_service.dart';
+import '../utils/password_hasher.dart';
 import '../widgets/branch_filter_selector.dart';
 import '../widgets/ds/ds.dart';
 
@@ -16,14 +17,21 @@ class UsersManagementController extends GetxController {
   final availableRoles = <RoleModel>[].obs;
   final searchQuery = ''.obs;
   final selectedRoleFilter = Rx<UserRole?>(null);
+  Worker? _branchWorker;
 
   @override
   void onInit() {
     super.onInit();
     loadUsers();
     if (Get.isRegistered<UserSessionService>()) {
-      ever(UserSessionService.to.activeBranchFilter, (_) => loadUsers());
+      _branchWorker = ever(UserSessionService.to.activeBranchFilter, (_) => loadUsers());
     }
+  }
+
+  @override
+  void onClose() {
+    _branchWorker?.dispose();
+    super.onClose();
   }
 
   Future<void> loadUsers() async {
@@ -80,22 +88,39 @@ class UsersManagementController extends GetxController {
   int get activeUsersCount => users.where((u) => u.isActive).length;
   int get inactiveUsersCount => users.where((u) => !u.isActive).length;
 
+  bool _canDeactivateTarget(UserModel user) {
+    final currentUserId = UserSessionService.to.currentUser.value?.id;
+    if (currentUserId != null && user.id == currentUserId) {
+      Get.snackbar('تنبيه', 'لا يمكنك تعطيل أو حذف حسابك الشخصي أثناء تسجيل الدخول.',
+          backgroundColor: Colors.orange.shade800, colorText: Colors.white);
+      return false;
+    }
+    if (user.role == UserRole.admin) {
+      final activeAdmins = users.where((u) => u.role == UserRole.admin && u.isActive).length;
+      if (activeAdmins <= 1) {
+        Get.snackbar('تنبيه', 'لا يمكن تعطيل أو حذف مسؤول النظام الوحيد في التطبيق.',
+            backgroundColor: Colors.orange.shade800, colorText: Colors.white);
+        return false;
+      }
+    }
+    return true;
+  }
+
   Future<void> toggleUserStatus(UserModel user) async {
     final newStatus = !user.isActive;
 
-    // منع تعطيل مسؤول النظام الوحيد
-    if (!newStatus && user.role == UserRole.admin) {
-      final activeAdmins = users.where((u) => u.role == UserRole.admin && u.isActive).length;
-      if (activeAdmins <= 1) {
-        Get.snackbar('تنبيه', 'لا يمكن تعطيل مسؤول النظام الوحيد في التطبيق.',
-            backgroundColor: Colors.orange.shade800, colorText: Colors.white);
-        return;
-      }
+    if (!newStatus && !_canDeactivateTarget(user)) {
+      return;
     }
 
     try {
       if (Get.isRegistered<AuthApiService>()) {
-        await AuthApiService.to.toggleUserStatus(user.id!, newStatus);
+        final ok = await AuthApiService.to.toggleUserStatus(user.id!, newStatus);
+        if (!ok) {
+          Get.snackbar('خطأ', 'رفض الخادم تغيير حالة المستخدم.',
+              backgroundColor: Colors.redAccent, colorText: Colors.white);
+          return;
+        }
       } else {
         await UserDatabaseService.instance.toggleUserStatus(user.id!, newStatus);
       }
@@ -133,6 +158,26 @@ class UsersManagementController extends GetxController {
           ? UserSessionService.to.assignedBranchId
           : branchId;
 
+      final cleanPassword = password ?? '';
+      if (id == null && cleanPassword.length < 6) {
+        Get.snackbar(
+          'تنبيه',
+          'كلمة المرور مطلوبة ويجب ألا تقل عن 6 أحرف',
+          backgroundColor: Colors.orange.shade800,
+          colorText: Colors.white,
+        );
+        return false;
+      }
+      if (id != null && cleanPassword.isNotEmpty && cleanPassword.length < 6) {
+        Get.snackbar(
+          'تنبيه',
+          'يجب ألا تقل كلمة المرور الجديدة عن 6 أحرف',
+          backgroundColor: Colors.orange.shade800,
+          colorText: Colors.white,
+        );
+        return false;
+      }
+
       if (Get.isRegistered<AuthApiService>()) {
         final userData = {
           'id': id ?? 0,
@@ -143,10 +188,21 @@ class UsersManagementController extends GetxController {
           'email': email?.trim(),
           'phone': phone?.trim(),
           'jobTitle': jobTitle?.trim() ?? (customRoleTitle ?? UserModel.defaultJobTitleForRole(role)),
-          'password': password?.trim(),
+          if (cleanPassword.isNotEmpty) 'password': cleanPassword,
           'isActive': isActive,
         };
-        await AuthApiService.to.saveUser(userData);
+        final ok = await AuthApiService.to.saveUser(userData);
+        if (!ok) {
+          Get.snackbar(
+            'خطأ',
+            'رفض الخادم حفظ بيانات المستخدم. تأكد من الصلاحيات وصحة البيانات.',
+            backgroundColor: Colors.redAccent,
+            colorText: Colors.white,
+            snackPosition: SnackPosition.TOP,
+            margin: const EdgeInsets.all(12),
+          );
+          return false;
+        }
       }
 
       try {
@@ -160,7 +216,7 @@ class UsersManagementController extends GetxController {
             email: email?.trim(),
             phone: phone?.trim(),
             jobTitle: jobTitle?.trim() ?? (customRoleTitle ?? UserModel.defaultJobTitleForRole(role)),
-            passwordHash: password?.trim().isNotEmpty == true ? password!.trim() : '123456',
+            passwordHash: PasswordHasher.hash(cleanPassword),
             isActive: isActive,
             avatarColor: chosenColor,
           );
@@ -177,11 +233,14 @@ class UsersManagementController extends GetxController {
               email: email?.trim(),
               phone: phone?.trim(),
               jobTitle: jobTitle?.trim() ?? (customRoleTitle ?? UserModel.defaultJobTitleForRole(role)),
-              passwordHash: password?.trim().isNotEmpty == true ? password!.trim() : existing.passwordHash,
+              passwordHash: existing.passwordHash,
               isActive: isActive,
               avatarColor: chosenColor,
             );
             await UserDatabaseService.instance.updateUser(updated);
+            if (cleanPassword.isNotEmpty) {
+              await UserDatabaseService.instance.changePassword(id, cleanPassword);
+            }
           }
         }
       } catch (_) {}
@@ -216,13 +275,34 @@ class UsersManagementController extends GetxController {
 
   /// تغيير كلمة مرور مستخدم (رمز PIN مُلغى)
   Future<bool> changeUserPassword(int userId, {String? newPassword}) async {
+    final cleanPassword = newPassword ?? '';
+    if (cleanPassword.length < 6) {
+      Get.snackbar(
+        'تنبيه',
+        'يرجى إدخال كلمة مرور جديدة لا تقل عن 6 أحرف',
+        backgroundColor: Colors.orange.shade800,
+        colorText: Colors.white,
+        snackPosition: SnackPosition.TOP,
+        margin: const EdgeInsets.all(12),
+      );
+      return false;
+    }
     try {
-      if (newPassword != null && newPassword.trim().isNotEmpty) {
-        if (Get.isRegistered<AuthApiService>()) {
-          await AuthApiService.to.saveUser({'id': userId, 'password': newPassword.trim()});
-        } else {
-          await UserDatabaseService.instance.changePassword(userId, newPassword.trim());
+      if (Get.isRegistered<AuthApiService>()) {
+        final ok = await AuthApiService.to.saveUser({'id': userId, 'password': cleanPassword});
+        if (!ok) {
+          Get.snackbar(
+            'خطأ',
+            'رفض الخادم تحديث كلمة المرور.',
+            backgroundColor: Colors.redAccent,
+            colorText: Colors.white,
+            snackPosition: SnackPosition.TOP,
+            margin: const EdgeInsets.all(12),
+          );
+          return false;
         }
+      } else {
+        await UserDatabaseService.instance.changePassword(userId, cleanPassword);
       }
       await loadUsers();
       Get.snackbar(
@@ -251,9 +331,17 @@ class UsersManagementController extends GetxController {
   }
 
   Future<void> deleteUser(UserModel user) async {
+    if (!_canDeactivateTarget(user)) {
+      return;
+    }
     try {
       if (Get.isRegistered<AuthApiService>()) {
-        await AuthApiService.to.toggleUserStatus(user.id!, false);
+        final ok = await AuthApiService.to.toggleUserStatus(user.id!, false);
+        if (!ok) {
+          Get.snackbar('خطأ', 'رفض الخادم تعطيل الحساب.',
+              backgroundColor: Colors.redAccent, colorText: Colors.white);
+          return;
+        }
       } else {
         await UserDatabaseService.instance.deleteUser(user.id!);
       }
@@ -888,7 +976,7 @@ class UsersManagementView extends StatelessWidget {
     final jobCtrl = TextEditingController(text: existingUser?.jobTitle ?? '');
     final phoneCtrl = TextEditingController(text: existingUser?.phone ?? '');
     final emailCtrl = TextEditingController(text: existingUser?.email ?? '');
-    final passCtrl = TextEditingController(text: isEdit ? '' : '123456');
+    final passCtrl = TextEditingController();
     final isRestricted = UserSessionService.to.isBranchRestricted;
     final userBranchId = UserSessionService.to.assignedBranchId;
     var isActive = existingUser?.isActive ?? true;
@@ -1157,8 +1245,12 @@ class UsersManagementView extends StatelessWidget {
                           prefixIcon: const Icon(Icons.lock_outline),
                         ),
                         validator: (v) {
-                          if (!isEdit && (v == null || v.trim().isEmpty)) {
+                          final value = v ?? '';
+                          if (!isEdit && value.isEmpty) {
                             return 'يرجى إدخال كلمة المرور';
+                          }
+                          if (value.isNotEmpty && value.length < 6) {
+                            return 'يجب ألا تقل كلمة المرور عن 6 أحرف';
                           }
                           return null;
                         },

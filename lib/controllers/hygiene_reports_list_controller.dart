@@ -29,6 +29,7 @@ class HygieneReportsListController extends GetxController {
   final RxList<HygieneReportSummary> filteredReports = <HygieneReportSummary>[].obs;
   final TextEditingController searchController = TextEditingController();
   final RxString selectedFilter = 'all'.obs;
+  final List<Worker> _workers = [];
 
   @override
   void onInit() {
@@ -40,14 +41,20 @@ class HygieneReportsListController extends GetxController {
     }
 
     if (Get.isRegistered<UserSessionService>()) {
-      ever(UserSessionService.to.currentUser, (_) => loadReports());
-      ever(UserSessionService.to.currentRole, (_) => loadReports());
-      ever(UserSessionService.to.activeBranchFilter, (_) => loadReports());
+      _workers.addAll([
+        ever(UserSessionService.to.currentUser, (_) => loadReports()),
+        ever(UserSessionService.to.currentRole, (_) => loadReports()),
+        ever(UserSessionService.to.activeBranchFilter, (_) => loadReports()),
+      ]);
     }
   }
 
   @override
   void onClose() {
+    for (final w in _workers) {
+      w.dispose();
+    }
+    _workers.clear();
     if (Get.isRegistered<SyncManager>()) {
       SyncManager.to.unregisterRefresher('hygiene_reports');
     }

@@ -287,13 +287,7 @@ class FinalProductReportDisplayController extends GetxController {
 
       final qs = qsApprovedBy.value;
       if (qs != null && qs.isNotEmpty) {
-        final isQsSession =
-            sessionUserId != null &&
-            (qs == session?.formattedSignerName ||
-                qs == session?.currentUserName.value ||
-                (sessionUser != null &&
-                    sessionUser.fullName.isNotEmpty &&
-                    qs.contains(sessionUser.fullName)));
+        final isQsSession = session?.matchesSignerName(qs) ?? false;
         qsSignatureBytes.value = await sigService.getSignatureBytesForUser(
           userId: isQsSession ? sessionUserId : null,
           branchId: curLog.branchId,
@@ -305,13 +299,7 @@ class FinalProductReportDisplayController extends GetxController {
       }
 
       if (qm != null && qm.isNotEmpty) {
-        final isQmSession =
-            sessionUserId != null &&
-            (qm == session?.formattedSignerName ||
-                qm == session?.currentUserName.value ||
-                (sessionUser != null &&
-                    sessionUser.fullName.isNotEmpty &&
-                    qm.contains(sessionUser.fullName)));
+        final isQmSession = session?.matchesSignerName(qm) ?? false;
         qmSignatureBytes.value = await sigService.getSignatureBytesForUser(
           userId: isQmSession ? sessionUserId : null,
           branchId: curLog.branchId,
@@ -323,13 +311,7 @@ class FinalProductReportDisplayController extends GetxController {
       }
 
       if (gm != null && gm.isNotEmpty) {
-        final isGmSession =
-            sessionUserId != null &&
-            (gm == session?.formattedSignerName ||
-                gm == session?.currentUserName.value ||
-                (sessionUser != null &&
-                    sessionUser.fullName.isNotEmpty &&
-                    gm.contains(sessionUser.fullName)));
+        final isGmSession = session?.matchesSignerName(gm) ?? false;
         gmSignatureBytes.value = await sigService.getSignatureBytesForUser(
           userId: isGmSession ? sessionUserId : null,
           branchId: curLog.branchId,

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import '../constants/app_colors.dart';
 import '../routes/app_routes.dart';
+import '../services/api/auth_api_service.dart';
 import '../services/theme_service.dart';
 import '../services/user_database_service.dart';
 import '../services/user_session_service.dart';
@@ -902,8 +903,9 @@ class SettingsView extends StatelessWidget {
     );
   }
 
-  /// نافذة تغيير كلمة المرور
+  /// نافذة تغيير كلمة المرور (عبر خادم الـ API أولاً لضمان تطابق كلمة المرور)
   void _showChangePasswordDialog(BuildContext context) {
+    final currentCtrl = TextEditingController();
     final passCtrl = TextEditingController();
     final confirmCtrl = TextEditingController();
 
@@ -929,10 +931,21 @@ class SettingsView extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               TextField(
+                controller: currentCtrl,
+                obscureText: true,
+                decoration: InputDecoration(
+                  labelText: 'كلمة المرور الحالية',
+                  labelStyle: const TextStyle(fontFamily: 'Tajawal'),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  prefixIcon: const Icon(Icons.lock_person_outlined),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
                 controller: passCtrl,
                 obscureText: true,
                 decoration: InputDecoration(
-                  labelText: 'كلمة المرور الجديدة',
+                  labelText: 'كلمة المرور الجديدة (6 أحرف على الأقل)',
                   labelStyle: const TextStyle(fontFamily: 'Tajawal'),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                   prefixIcon: const Icon(Icons.lock_outline_rounded),
@@ -958,26 +971,45 @@ class SettingsView extends StatelessWidget {
             ),
             ElevatedButton(
               onPressed: () async {
-                final password = passCtrl.text.trim();
-                final confirm = confirmCtrl.text.trim();
-                if (password.length < 4) {
-                  Get.snackbar('تنبيه', 'يجب أن تتكون كلمة المرور من 4 أحرف على الأقل',
+                final currentPassword = currentCtrl.text;
+                final password = passCtrl.text;
+                final confirm = confirmCtrl.text;
+                if (currentPassword.isEmpty) {
+                  Get.snackbar('تنبيه', 'يرجى إدخال كلمة المرور الحالية',
+                      backgroundColor: Colors.amber.shade900, colorText: Colors.white);
+                  return;
+                }
+                if (password.length < 6) {
+                  Get.snackbar('تنبيه', 'يجب أن تتكون كلمة المرور الجديدة من 6 أحرف على الأقل',
                       backgroundColor: Colors.amber.shade900, colorText: Colors.white);
                   return;
                 }
                 if (password != confirm) {
-                  Get.snackbar('خطأ', 'كلمتا المرور غير متطابقين',
+                  Get.snackbar('خطأ', 'كلمتا المرور غير متطابقتين',
                       backgroundColor: Colors.redAccent, colorText: Colors.white);
                   return;
                 }
 
                 final user = UserSessionService.to.currentUser.value;
-                if (user != null && user.id != null) {
-                  await UserDatabaseService.instance.changePassword(user.id!, password);
+                if (user == null || user.id == null) return;
+
+                try {
+                  if (Get.isRegistered<AuthApiService>()) {
+                    final ok = await AuthApiService.to.changePassword(currentPassword, password);
+                    if (!ok) {
+                      Get.snackbar('خطأ', 'فشل تغيير كلمة المرور: تحقق من كلمة المرور الحالية أو الاتصال بالسيرفر',
+                          backgroundColor: Colors.redAccent, colorText: Colors.white);
+                      return;
+                    }
+                    await AuthApiService.to.clearOfflineCache(username: user.username);
+                  }
+                  try {
+                    await UserDatabaseService.instance.changePassword(user.id!, password);
+                  } catch (_) {}
                   if (ctx.mounted) Navigator.pop(ctx);
                   Get.snackbar(
                     'تم بنجاح',
-                    'تم تحديث كلمة المرور الخاصة بك بنجاح',
+                    'تم تحديث كلمة المرور الخاصة بك بنجاح على الخادم',
                     backgroundColor: const Color(0xFF2E7D32),
                     colorText: Colors.white,
                     snackPosition: SnackPosition.TOP,
@@ -985,6 +1017,9 @@ class SettingsView extends StatelessWidget {
                     borderRadius: 12,
                     icon: const Icon(Icons.check_circle_rounded, color: Colors.white),
                   );
+                } catch (e) {
+                  Get.snackbar('خطأ', 'تعذر تغيير كلمة المرور: ${e.toString().replaceFirst('Exception: ', '')}',
+                      backgroundColor: Colors.redAccent, colorText: Colors.white);
                 }
               },
               style: ElevatedButton.styleFrom(
@@ -1056,8 +1091,11 @@ class SettingsView extends StatelessWidget {
       return;
     }
 
-    Uint8List? currentSignature = await UserSignatureService.instance.getCustomUserSignatureBytes(user.id!);
-    String selectedSignatureType = 'uploaded_png';
+    Uint8List? currentSignature = await UserSignatureService.instance
+        .getCustomUserSignatureBytes(user.id!, forceRefresh: true);
+    final bool hadInitialSignature = currentSignature != null;
+    bool signatureModified = false;
+    String selectedSignatureType = 'drawn_png';
     if (!context.mounted) return;
 
     showDialog(
@@ -1147,12 +1185,23 @@ class SettingsView extends StatelessWidget {
                       Expanded(
                         child: OutlinedButton.icon(
                           onPressed: () async {
-                            final bytes = await UserSignatureService.instance.pickSignaturePngFromDevice();
-                            if (bytes != null) {
-                              setDialogState(() {
-                                currentSignature = bytes;
-                                selectedSignatureType = 'uploaded_png';
-                              });
+                            try {
+                              final bytes = await UserSignatureService.instance.pickSignaturePngFromDevice();
+                              if (bytes != null) {
+                                setDialogState(() {
+                                  currentSignature = bytes;
+                                  selectedSignatureType = 'uploaded_png';
+                                  signatureModified = true;
+                                });
+                              }
+                            } catch (e) {
+                              Get.snackbar(
+                                'خطأ',
+                                e.toString().replaceFirst('Exception: ', ''),
+                                backgroundColor: Colors.redAccent,
+                                colorText: Colors.white,
+                                snackPosition: SnackPosition.TOP,
+                              );
                             }
                           },
                           icon: const Icon(Icons.upload_file_rounded, size: 16),
@@ -1169,12 +1218,23 @@ class SettingsView extends StatelessWidget {
                       Expanded(
                         child: OutlinedButton.icon(
                           onPressed: () async {
-                            final bytes = await UserSignatureService.instance.pickSignatureImageFromGallery();
-                            if (bytes != null) {
-                              setDialogState(() {
-                                currentSignature = bytes;
-                                selectedSignatureType = 'uploaded_png';
-                              });
+                            try {
+                              final bytes = await UserSignatureService.instance.pickSignatureImageFromGallery();
+                              if (bytes != null) {
+                                setDialogState(() {
+                                  currentSignature = bytes;
+                                  selectedSignatureType = 'uploaded_png';
+                                  signatureModified = true;
+                                });
+                              }
+                            } catch (e) {
+                              Get.snackbar(
+                                'خطأ',
+                                e.toString().replaceFirst('Exception: ', ''),
+                                backgroundColor: Colors.redAccent,
+                                colorText: Colors.white,
+                                snackPosition: SnackPosition.TOP,
+                              );
                             }
                           },
                           icon: const Icon(Icons.photo_library_rounded, size: 16),
@@ -1200,6 +1260,7 @@ class SettingsView extends StatelessWidget {
                               setDialogState(() {
                                 currentSignature = bytes;
                                 selectedSignatureType = 'drawn_png';
+                                signatureModified = true;
                               });
                             }
                           },
@@ -1223,6 +1284,7 @@ class SettingsView extends StatelessWidget {
                         onPressed: () {
                           setDialogState(() {
                             currentSignature = null;
+                            signatureModified = true;
                           });
                         },
                         icon: const Icon(Icons.delete_sweep_rounded, size: 18, color: Colors.redAccent),
@@ -1243,37 +1305,71 @@ class SettingsView extends StatelessWidget {
               ),
               ElevatedButton(
                 onPressed: () async {
+                  if (!signatureModified) {
+                    if (ctx.mounted) {
+                      Navigator.pop(ctx);
+                    }
+                    return;
+                  }
                   try {
                     if (currentSignature != null) {
-                      final synced = await UserSignatureService.instance.saveUserSignature(
+                      final result = await UserSignatureService.instance.saveUserSignatureWithResult(
                         userId: user.id!,
                         pngBytes: currentSignature!,
                         signatureType: selectedSignatureType,
                       );
+                      final String msg;
+                      final Color bg;
+                      if (result.isSynced) {
+                        msg = 'تم حفظ ومزامنة توقيعك الرقمي مع السيرفر بنجاح';
+                        bg = const Color(0xFF2E7D32);
+                      } else if (result.isQueuedOffline) {
+                        msg = 'تم حفظ التوقيع محلياً وسيتم رفعه تلقائياً عند عودة الاتصال بالسيرفر';
+                        bg = Colors.orange.shade800;
+                      } else {
+                        msg = 'تم حفظ التوقيع محلياً فقط، وتعذرت مزامنته مع السيرفر: ${result.message}';
+                        bg = Colors.redAccent;
+                      }
                       Get.snackbar(
-                        'تم الحفظ',
-                        synced
-                            ? 'تم حفظ ومزامنة توقيعك الرقمي مع السيرفر بنجاح'
-                            : 'تم حفظ التوقيع محلياً ولكن تعذرت مزامنته مع السيرفر الآن',
-                        backgroundColor: synced ? const Color(0xFF2E7D32) : Colors.orange,
+                        result.isSynced ? 'تم الحفظ والمزامنة' : 'تم الحفظ محلياً',
+                        msg,
+                        backgroundColor: bg,
                         colorText: Colors.white,
                         snackPosition: SnackPosition.TOP,
                       );
-                    } else {
-                      await UserSignatureService.instance.deleteUserSignature(user.id!);
+                    } else if (hadInitialSignature) {
+                      final result = await UserSignatureService.instance.deleteUserSignatureWithResult(user.id!);
+                      final String msg;
+                      final Color bg;
+                      if (result.isSynced) {
+                        msg = 'تم حذف التوقيع المخصص واستعادة التوقيع الافتراضي على جميع الأجهزة';
+                        bg = Colors.blueGrey;
+                      } else if (result.isQueuedOffline) {
+                        msg = 'تم الحذف محلياً وستتم مزامنته مع السيرفر عند عودة الاتصال';
+                        bg = Colors.orange.shade800;
+                      } else {
+                        msg = 'تم الحذف محلياً فقط، وتعذرت مزامنة الحذف مع السيرفر: ${result.message}';
+                        bg = Colors.redAccent;
+                      }
                       Get.snackbar(
-                        'تمت الاستعادة',
-                        'تمت استعادة التوقيع الافتراضي التلقائي للنظام بنجاح',
-                        backgroundColor: Colors.blueGrey,
+                        result.isSynced ? 'تمت الاستعادة' : 'تنبيه المزامنة',
+                        msg,
+                        backgroundColor: bg,
                         colorText: Colors.white,
                         snackPosition: SnackPosition.TOP,
                       );
                     }
+                    if (ctx.mounted) {
+                      Navigator.pop(ctx);
+                    }
                   } catch (e) {
-                    Get.snackbar('خطأ', 'فشل حفظ التوقيع: $e', backgroundColor: Colors.redAccent, colorText: Colors.white);
-                  }
-                  if (ctx.mounted) {
-                    Navigator.pop(ctx);
+                    Get.snackbar(
+                      'خطأ',
+                      'فشل حفظ التوقيع: ${e.toString().replaceFirst('Exception: ', '')}',
+                      backgroundColor: Colors.redAccent,
+                      colorText: Colors.white,
+                      snackPosition: SnackPosition.TOP,
+                    );
                   }
                 },
                 style: ElevatedButton.styleFrom(

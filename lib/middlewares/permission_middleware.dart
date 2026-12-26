@@ -3,6 +3,23 @@ import 'package:get/get.dart';
 import '../routes/app_routes.dart';
 import '../services/user_session_service.dart';
 
+/// حارس مصادقة: يمنع الوصول للصفحة الرئيسية أو أي صفحة محمية دون جلسة فعالة
+class AuthMiddleware extends GetMiddleware {
+  AuthMiddleware({int priority = 0}) : super(priority: priority);
+
+  @override
+  RouteSettings? redirect(String? route) {
+    if (!Get.isRegistered<UserSessionService>()) {
+      return const RouteSettings(name: AppRoutes.login);
+    }
+    final session = UserSessionService.to;
+    if (session.isLoggedIn.value && session.currentUser.value != null) {
+      return null;
+    }
+    return const RouteSettings(name: AppRoutes.login);
+  }
+}
+
 /// حارس مسار: يعيد التوجيه لشاشة "غير مصرح" عند محاولة الدخول المباشر لمسار محمي
 class PermissionMiddleware extends GetMiddleware {
   final String permissionCode;

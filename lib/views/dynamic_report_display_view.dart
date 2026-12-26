@@ -177,19 +177,28 @@ class DynamicReportDisplayController extends GetxController {
       );
 
       for (var app in approvals) {
+        final rawSnapshot = app.signatureBytes;
+        final validSnapshot = (rawSnapshot != null &&
+                UserSignatureService.instance.verifySignatureHash(
+                  rawSnapshot,
+                  app.signatureHash,
+                ))
+            ? rawSnapshot
+            : null;
+
         if (newQsSig == null &&
             (app.stepName?.contains('مشرف') == true ||
                 app.actionByPosition?.contains('مشرف') == true ||
                 app.newStatus == 'Pending_QM')) {
-          Uint8List? latest;
-          if (app.actedByUserId != null) {
-            latest = await UserSignatureService.instance
+          Uint8List? sig = validSnapshot;
+          if (sig == null && app.actedByUserId != null) {
+            sig = await UserSignatureService.instance
                 .getCustomUserSignatureBytes(app.actedByUserId!);
           }
-          if (latest == null &&
+          if (sig == null &&
               (app.actedByUserId != null ||
                   (app.actedBy != null && app.actedBy!.isNotEmpty))) {
-            latest = await UserSignatureService.instance
+            sig = await UserSignatureService.instance
                 .getSignatureBytesForUser(
                   userId: app.actedByUserId,
                   branchId: rec.branchId,
@@ -200,22 +209,23 @@ class DynamicReportDisplayController extends GetxController {
                   userPosition: 'مشرف الجودة والرقابة',
                 );
           }
-          newQsSig = app.signatureBytes ?? latest;
+          newQsSig = sig;
         }
         if (newQmSig == null &&
             (app.stepName?.contains('مدير الجودة') == true ||
                 app.stepName == 'اعتماد مدير الجودة' ||
-                app.actionByPosition?.contains('مدير الجودة') == true ||
+                (app.actionByPosition?.contains('مدير الجودة') == true &&
+                    !(app.actionByPosition?.contains('مشرف') ?? false)) ||
                 app.newStatus == 'Pending_GM')) {
-          Uint8List? latest;
-          if (app.actedByUserId != null) {
-            latest = await UserSignatureService.instance
+          Uint8List? sig = validSnapshot;
+          if (sig == null && app.actedByUserId != null) {
+            sig = await UserSignatureService.instance
                 .getCustomUserSignatureBytes(app.actedByUserId!);
           }
-          if (latest == null &&
+          if (sig == null &&
               (app.actedByUserId != null ||
                   (app.actedBy != null && app.actedBy!.isNotEmpty))) {
-            latest = await UserSignatureService.instance
+            sig = await UserSignatureService.instance
                 .getSignatureBytesForUser(
                   userId: app.actedByUserId,
                   branchId: rec.branchId,
@@ -226,21 +236,21 @@ class DynamicReportDisplayController extends GetxController {
                   userPosition: 'مدير الجودة',
                 );
           }
-          newQmSig = app.signatureBytes ?? latest;
+          newQmSig = sig;
         }
         if (newGmSig == null &&
             (app.stepName?.contains('المصنع') == true ||
                 app.actionByPosition?.contains('المصنع') == true ||
                 app.newStatus == 'Approved')) {
-          Uint8List? latest;
-          if (app.actedByUserId != null) {
-            latest = await UserSignatureService.instance
+          Uint8List? sig = validSnapshot;
+          if (sig == null && app.actedByUserId != null) {
+            sig = await UserSignatureService.instance
                 .getCustomUserSignatureBytes(app.actedByUserId!);
           }
-          if (latest == null &&
+          if (sig == null &&
               (app.actedByUserId != null ||
                   (app.actedBy != null && app.actedBy!.isNotEmpty))) {
-            latest = await UserSignatureService.instance
+            sig = await UserSignatureService.instance
                 .getSignatureBytesForUser(
                   userId: app.actedByUserId,
                   branchId: rec.branchId,
@@ -251,7 +261,7 @@ class DynamicReportDisplayController extends GetxController {
                   userPosition: 'مدير المصنع',
                 );
           }
-          newGmSig = app.signatureBytes ?? latest;
+          newGmSig = sig;
         }
       }
 
@@ -378,7 +388,20 @@ class DynamicReportDisplayController extends GetxController {
     }
   }
 
+  Future<String?> _resolveActorSignatureHash(int? userId) async {
+    if (userId == null || userId <= 0) return null;
+    try {
+      final bytes = await UserSignatureService.instance
+          .getCustomUserSignatureBytes(userId);
+      if (bytes != null && bytes.isNotEmpty) {
+        return UserSignatureService.instance.computeHash(bytes);
+      }
+    } catch (_) {}
+    return null;
+  }
+
   Future<void> approveByQualitySupervisor() async {
+    if (isProcessingAction.value) return;
     final session = UserSessionService.to;
     if (!session.canApproveQSupervisor) {
       Get.snackbar(
@@ -424,12 +447,14 @@ class DynamicReportDisplayController extends GetxController {
 
     isProcessingAction.value = true;
     try {
+      final sigHash = await _resolveActorSignatureHash(userId);
       final res = await DynamicReportsApiService.to.addApproval(
         recordId: recordId,
         approvalStatus: 'Pending_QM',
         actorUserId: userId,
         actorName: qsName,
         actorPosition: roleTitle,
+        sigToSave: sigHash,
       );
 
       await loadData();
@@ -467,6 +492,7 @@ class DynamicReportDisplayController extends GetxController {
   }
 
   Future<void> approveByQualityManager() async {
+    if (isProcessingAction.value) return;
     final session = UserSessionService.to;
     if (!session.canApproveQM) {
       Get.snackbar(
@@ -517,12 +543,14 @@ class DynamicReportDisplayController extends GetxController {
 
     isProcessingAction.value = true;
     try {
+      final sigHash = await _resolveActorSignatureHash(userId);
       final res = await DynamicReportsApiService.to.addApproval(
         recordId: recordId,
         approvalStatus: nextStatus,
         actorUserId: userId,
         actorName: qmName,
         actorPosition: roleTitle,
+        sigToSave: sigHash,
       );
 
       await loadData();
@@ -583,6 +611,7 @@ class DynamicReportDisplayController extends GetxController {
   }
 
   Future<void> approveByFactoryManager() async {
+    if (isProcessingAction.value) return;
     final session = UserSessionService.to;
     if (!session.canApproveGM) {
       Get.snackbar(
@@ -628,12 +657,14 @@ class DynamicReportDisplayController extends GetxController {
 
     isProcessingAction.value = true;
     try {
+      final sigHash = await _resolveActorSignatureHash(userId);
       final res = await DynamicReportsApiService.to.addApproval(
         recordId: recordId,
         approvalStatus: 'Approved',
         actorUserId: userId,
         actorName: gmName,
         actorPosition: roleTitle,
+        sigToSave: sigHash,
       );
 
       await loadData();
@@ -1479,13 +1510,14 @@ class DynamicReportDisplayView extends StatelessWidget {
               'تم اعتماد الإجراء التصحيحي من مدير الجودة وهو بانتظار قرار مدير المصنع النهائي.';
           statusIcon = Icons.pending_actions;
           break;
+        case 'Rejected_Final':
         case 'Rejected_By_GM':
           bannerColor = const Color(0xFF8B0000); // Dark Red
           statusTitle = 'مرفوض نهائياً — انتهاء دورة الاعتماد';
           statusSubtitle =
-              (record.gmDecisionNotes ?? '').isNotEmpty
-                  ? 'تم رفض الإجراء التصحيحي: ${record.gmDecisionNotes} (انتهت دورة الاعتماد بالرفض النهائي)'
-                  : 'تم رفض الإجراء التصحيحي من مدير المصنع، وانتهت دورة الاعتماد بالرفض النهائي للتقرير دون إمكانية تصحيح إضافي.';
+              (record.gmDecisionNotes ?? record.rejectionReason ?? '').isNotEmpty
+                  ? 'تم رفض التقرير نهائياً: ${record.gmDecisionNotes ?? record.rejectionReason} (انتهت دورة الاعتماد)'
+                  : 'انتهت دورة الاعتماد بالرفض النهائي للتقرير دون إمكانية تصحيح إضافي.';
           statusIcon = Icons.cancel_presentation;
           break;
         case 'Closed':

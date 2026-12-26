@@ -3,10 +3,31 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import '../constants/approval_status.dart';
 import '../models/hygiene_models.dart';
+import '../services/database_helper.dart';
 import '../services/pdf/arabic_pdf_service.dart';
 import '../services/user_signature_service.dart';
 
 class HygieneReportPdfGenerator {
+  static Future<int?> _resolveBranchIdByName(String branchName) async {
+    final clean = branchName.trim();
+    if (clean.isEmpty) return null;
+    try {
+      final db = await DatabaseHelper.instance.database;
+      final rows = await db.query(
+        'Branches',
+        columns: ['id', 'name'],
+      );
+      for (final row in rows) {
+        final name = (row['name'] ?? '').toString().trim();
+        if (name.isEmpty) continue;
+        if (name == clean || clean.contains(name) || name.contains(clean)) {
+          return row['id'] as int?;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
   /// توليد بيانات التقرير كـ Uint8List للاستخدام في الطباعة أو المشاركة أو المعاينة
   static Future<Uint8List> generateReportBytes({
     required List<Employee> employees,
@@ -17,6 +38,7 @@ class HygieneReportPdfGenerator {
     String reportTime = '',
     required String supervisorName,
     String branchName = 'مصنع أرتل',
+    int? branchId,
     String shiftName = 'الأولى',
     String approvalStatus = 'Approved',
     String? qsApprovedBy,
@@ -35,7 +57,8 @@ class HygieneReportPdfGenerator {
   }) async {
     // تحميل التوقيعات المعتمدة تلقائياً إذا لم يتم تمريرها
     final sigService = UserSignatureService.instance;
-    final int? derivedBranchId = branchName.contains('سنحان') ? 2 : (branchName.contains('أرتل') ? 1 : null);
+    final int? derivedBranchId =
+        (branchId != null && branchId > 0) ? branchId : await _resolveBranchIdByName(branchName);
     inspectorSignatureBytes ??= await sigService.getSignatureBytesForUser(
       branchId: derivedBranchId,
       userName: supervisorName.isNotEmpty ? supervisorName : 'مفتش الجودة',
@@ -149,6 +172,7 @@ class HygieneReportPdfGenerator {
     String reportTime = '',
     required String supervisorName,
     String branchName = 'مصنع أرتل',
+    int? branchId,
     String shiftName = 'الأولى',
     String approvalStatus = 'Approved',
     String? qsApprovedBy,
@@ -174,6 +198,7 @@ class HygieneReportPdfGenerator {
       reportTime: reportTime,
       supervisorName: supervisorName,
       branchName: branchName,
+      branchId: branchId,
       shiftName: shiftName,
       approvalStatus: approvalStatus,
       qsApprovedBy: qsApprovedBy,

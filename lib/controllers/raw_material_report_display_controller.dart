@@ -79,10 +79,7 @@ class RawMaterialReportDisplayController extends GetxController {
               : null;
 
           final inspName = rep.inspectorName.isNotEmpty ? rep.inspectorName : 'مفتش الجودة';
-          final isInspSession = sessionUserId != null &&
-              (inspName == session?.formattedSignerName ||
-                  inspName == session?.currentUserName.value ||
-                  (sessionUser != null && sessionUser.fullName.isNotEmpty && inspName.contains(sessionUser.fullName)));
+          final isInspSession = session?.matchesSignerName(inspName) ?? false;
 
           inspectorSignatureBytes.value = await sigService.getSignatureBytesForUser(
             userId: isInspSession ? sessionUserId : null,
@@ -110,10 +107,7 @@ class RawMaterialReportDisplayController extends GetxController {
                   : (isQsDone ? 'مشرف الجودة' : '');
 
           if (qsSignerName.isNotEmpty) {
-            final isQsSession = sessionUserId != null &&
-                (qsSignerName == session?.formattedSignerName ||
-                    qsSignerName == session?.currentUserName.value ||
-                    (sessionUser != null && sessionUser.fullName.isNotEmpty && qsSignerName.contains(sessionUser.fullName)));
+            final isQsSession = session?.matchesSignerName(qsSignerName) ?? false;
             qsSignatureBytes.value = await sigService.getSignatureBytesForUser(
               userId: isQsSession ? sessionUserId : null,
               branchId: rep.branchId,
@@ -132,10 +126,7 @@ class RawMaterialReportDisplayController extends GetxController {
           );
           final qmUser = rep.qmApprovedBy ?? (!isRejectorGm ? rep.rejectedBy : null) ?? (isClosed ? 'مدير الجودة' : null);
           if (qmUser != null && qmUser.isNotEmpty) {
-            final isQmSession = sessionUserId != null &&
-                (qmUser == session?.formattedSignerName ||
-                    qmUser == session?.currentUserName.value ||
-                    (sessionUser != null && sessionUser.fullName.isNotEmpty && qmUser.contains(sessionUser.fullName)));
+            final isQmSession = session?.matchesSignerName(qmUser) ?? false;
             qmSignatureBytes.value = await sigService.getSignatureBytesForUser(
               userId: isQmSession ? sessionUserId : null,
               branchId: rep.branchId,
@@ -148,10 +139,7 @@ class RawMaterialReportDisplayController extends GetxController {
 
           final gmUser = rep.gmDecisionBy ?? rep.gmApprovedBy;
           if (gmUser != null && gmUser.isNotEmpty) {
-            final isGmSession = sessionUserId != null &&
-                (gmUser == session?.formattedSignerName ||
-                    gmUser == session?.currentUserName.value ||
-                    (sessionUser != null && sessionUser.fullName.isNotEmpty && gmUser.contains(sessionUser.fullName)));
+            final isGmSession = session?.matchesSignerName(gmUser) ?? false;
             gmSignatureBytes.value = await sigService.getSignatureBytesForUser(
               userId: isGmSession ? sessionUserId : null,
               branchId: rep.branchId,

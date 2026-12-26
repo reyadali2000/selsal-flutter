@@ -62,9 +62,42 @@ class ApiClient extends GetxService {
     return '$trimmed/api';
   }
 
+  /// اختبار الاتصال برابط سيرفر مؤقت دون تعديل الرابط المحفوظ
+  Future<ApiResponse> testConnection(String candidateUrl) async {
+    final normalized = _normalizeApiUrl(candidateUrl);
+    final parsed = Uri.tryParse(normalized);
+    if (parsed == null ||
+        !(parsed.scheme == 'http' || parsed.scheme == 'https') ||
+        parsed.host.isEmpty) {
+      return ApiResponse.error('صيغة الرابط غير صالحة. يجب أن يبدأ بـ http:// أو https://');
+    }
+    try {
+      final uri = Uri.parse('$normalized/Auth/ping');
+      final response = await _httpClient
+          .get(uri, headers: _buildHeaders())
+          .timeout(const Duration(seconds: 5));
+      return _processResponse(response);
+    } on SocketException {
+      return ApiResponse.error('تعذر الاتصال بخادم الـ API. تأكد من تشغيل السيرفر أو صحة الرابط.', isNetworkError: true);
+    } on TimeoutException {
+      return ApiResponse.error('انتهت مهلة الاتصال بالخادم. تحقق من اتصال الشبكة.', isNetworkError: true, isTimeout: true);
+    } on http.ClientException catch (e) {
+      return ApiResponse.error('خطأ في الاتصال بالشبكة: ${e.message}');
+    } catch (_) {
+      return ApiResponse.error('حدث خطأ غير متوقع أثناء اختبار الاتصال.');
+    }
+  }
+
   /// تحديث رابط السيرفر (مثلاً للربط عبر شبكة المصنع المحلية WiFi)
   Future<void> setBaseUrl(String newUrl) async {
-    _baseUrl = _normalizeApiUrl(newUrl);
+    final normalized = _normalizeApiUrl(newUrl);
+    final parsed = Uri.tryParse(normalized);
+    if (parsed == null ||
+        !(parsed.scheme == 'http' || parsed.scheme == 'https') ||
+        parsed.host.isEmpty) {
+      throw ArgumentError('رابط السيرفر غير صالح');
+    }
+    _baseUrl = normalized;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('api_base_url', _baseUrl);
   }

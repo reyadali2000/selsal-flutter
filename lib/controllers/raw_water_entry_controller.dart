@@ -65,6 +65,7 @@ class RawWaterEntryController extends GetxController {
 
   Worker? _userWorker;
   Worker? _roleWorker;
+  Worker? _branchWorker;
 
   @override
   void onInit() {
@@ -92,7 +93,7 @@ class RawWaterEntryController extends GetxController {
           loadReports();
         }
       });
-      ever(UserSessionService.to.activeBranchFilter, (_) {
+      _branchWorker = ever(UserSessionService.to.activeBranchFilter, (_) {
         if (!isClosed) {
           loadReports();
         }
@@ -692,6 +693,7 @@ class RawWaterEntryController extends GetxController {
     }
     _userWorker?.dispose();
     _roleWorker?.dispose();
+    _branchWorker?.dispose();
     _clearDynamicForm();
     batchNumberController.dispose();
     notesController.dispose();

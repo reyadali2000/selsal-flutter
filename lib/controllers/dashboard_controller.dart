@@ -71,6 +71,7 @@ class DashboardController extends GetxController {
   // Phase 3: Timeframe Filter & Key Parameters Gauge
   var selectedTimeframe = 'all'.obs; // 'today', 'week', 'month', 'all'
   var keyParameters = <Map<String, dynamic>>[].obs;
+  final List<Worker> _workers = [];
 
   @override
   void onInit() {
@@ -79,18 +80,20 @@ class DashboardController extends GetxController {
       if (UserSessionService.to.isBranchRestricted) {
         selectedBranchId.value = UserSessionService.to.assignedBranchId!;
       }
-      ever(UserSessionService.to.currentUser, (_) {
-        if (UserSessionService.to.isBranchRestricted) {
-          selectedBranchId.value = UserSessionService.to.assignedBranchId!;
-        }
-        loadStats();
-      });
-      ever(UserSessionService.to.currentRole, (_) {
-        if (UserSessionService.to.isBranchRestricted) {
-          selectedBranchId.value = UserSessionService.to.assignedBranchId!;
-        }
-        loadStats();
-      });
+      _workers.addAll([
+        ever(UserSessionService.to.currentUser, (_) {
+          if (UserSessionService.to.isBranchRestricted) {
+            selectedBranchId.value = UserSessionService.to.assignedBranchId!;
+          }
+          loadStats();
+        }),
+        ever(UserSessionService.to.currentRole, (_) {
+          if (UserSessionService.to.isBranchRestricted) {
+            selectedBranchId.value = UserSessionService.to.assignedBranchId!;
+          }
+          loadStats();
+        }),
+      ]);
     }
 
     loadBranches();
@@ -964,6 +967,15 @@ class DashboardController extends GetxController {
       'التقرير التنفيذي اليومي مخصص لمدير الجودة ومدير المصنع والإدارة',
       snackPosition: SnackPosition.TOP,
     );
+  }
+
+  @override
+  void onClose() {
+    for (final w in _workers) {
+      w.dispose();
+    }
+    _workers.clear();
+    super.onClose();
   }
 }
 

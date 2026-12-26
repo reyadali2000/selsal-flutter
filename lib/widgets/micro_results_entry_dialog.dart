@@ -91,8 +91,28 @@ class _MicroResultsEntryDialogState extends State<MicroResultsEntryDialog> {
   }
 
   bool _isCompliant(int parameterId) {
-    final val = _valueControllers[parameterId]?.text.trim().toLowerCase() ?? '';
-    return val == 'خالية تماماً' || val == 'خالية';
+    final raw = _valueControllers[parameterId]?.text.trim() ?? '';
+    if (raw.isEmpty) return false;
+    final param = widget.parameters[parameterId];
+    if (param?.inputType == 'Numeric') {
+      final numVal = double.tryParse(raw.replaceAll(',', '.'));
+      if (numVal == null || !numVal.isFinite) return false;
+      QualityStandard? std;
+      for (final s in widget.standards) {
+        if (s.parameterId == parameterId) {
+          std = s;
+          break;
+        }
+      }
+      if (std != null && (std.minValue != null || std.maxValue != null)) {
+        if (std.minValue != null && numVal < std.minValue!) return false;
+        if (std.maxValue != null && numVal > std.maxValue!) return false;
+        return true;
+      }
+      return numVal == 0;
+    }
+    final val = raw.toLowerCase();
+    return val == 'خالية تماماً' || val == 'خالية' || val == 'صفر' || val == '0';
   }
 
   bool _getHasValue(int parameterId) {
@@ -107,8 +127,15 @@ class _MicroResultsEntryDialogState extends State<MicroResultsEntryDialog> {
   }
 
   void _submit() {
+    if (_isSubmitting) return;
     if (widget.standards.isEmpty) {
-      Navigator.of(context).pop(<WaterQualityResult>[]);
+      Get.snackbar(
+        'تنبيه',
+        'لا توجد معايير ميكروبيولوجية مهيأة لهذا المنتج حالياً',
+        backgroundColor: Colors.orange.shade800,
+        colorText: Colors.white,
+        snackPosition: SnackPosition.TOP,
+      );
       return;
     }
 

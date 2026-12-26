@@ -8,14 +8,21 @@ import '../services/api/api.dart';
 class PackagesManagementController extends GetxController {
   final packages = <Product>[].obs;
   final isLoading = false.obs;
+  Worker? _userWorker;
 
   @override
   void onInit() {
     super.onInit();
     loadPackages();
     if (Get.isRegistered<UserSessionService>()) {
-      ever(UserSessionService.to.currentUser, (_) => loadPackages());
+      _userWorker = ever(UserSessionService.to.currentUser, (_) => loadPackages());
     }
+  }
+
+  @override
+  void onClose() {
+    _userWorker?.dispose();
+    super.onClose();
   }
 
   Future<void> loadPackages() async {

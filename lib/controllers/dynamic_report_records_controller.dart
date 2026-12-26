@@ -42,6 +42,8 @@ class DynamicReportRecordsController extends GetxController {
   final reportName = 'التقرير'.obs;
   DynamicReport? report;
 
+  final List<Worker> _workers = [];
+
   @override
   void onInit() {
     super.onInit();
@@ -58,15 +60,21 @@ class DynamicReportRecordsController extends GetxController {
     }
 
     if (Get.isRegistered<UserSessionService>()) {
-      ever(UserSessionService.to.currentUser, (_) => loadRecords());
-      ever(UserSessionService.to.currentRole, (_) => loadRecords());
-      // اعادة التحميل تلقائياً عند تغيير فلتر المصنع
-      ever(UserSessionService.to.activeBranchFilter, (_) => loadRecords());
+      _workers.addAll([
+        ever(UserSessionService.to.currentUser, (_) => loadRecords()),
+        ever(UserSessionService.to.currentRole, (_) => loadRecords()),
+        // اعادة التحميل تلقائياً عند تغيير فلتر المصنع
+        ever(UserSessionService.to.activeBranchFilter, (_) => loadRecords()),
+      ]);
     }
   }
 
   @override
   void onClose() {
+    for (final w in _workers) {
+      w.dispose();
+    }
+    _workers.clear();
     if (reportId != null && Get.isRegistered<SyncManager>()) {
       SyncManager.to.unregisterRefresher('dynamic_records_$reportId');
     }

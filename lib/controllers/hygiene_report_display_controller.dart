@@ -274,13 +274,11 @@ class HygieneReportDisplayController extends GetxController {
             ? sessionUser.id
             : null;
 
-        final isInspectorSession = sessionUserId != null &&
-            (supervisorName == session?.formattedSignerName ||
-                supervisorName == session?.currentUserName.value ||
-                (sessionUser != null && sessionUser.fullName.isNotEmpty && supervisorName.contains(sessionUser.fullName)));
+        final isInspectorSession = session?.matchesSignerName(supervisorName) ?? false;
 
         inspectorSignatureBytes.value = await sigService.getSignatureBytesForUser(
           userId: isInspectorSession ? sessionUserId : null,
+          branchId: branchId.value,
           userName: supervisorName.isNotEmpty ? supervisorName : 'مفتش الجودة',
           userPosition: 'مفتش الجودة / منفذ الفحص',
         );
@@ -295,10 +293,7 @@ class HygieneReportDisplayController extends GetxController {
         // مشرف الجودة
         final qsSigner = qsApprovedBy.value;
         if (qsSigner != null && qsSigner.isNotEmpty) {
-          final isQsSession = sessionUserId != null &&
-              (qsSigner == session?.formattedSignerName ||
-                  qsSigner == session?.currentUserName.value ||
-                  (sessionUser != null && sessionUser.fullName.isNotEmpty && qsSigner.contains(sessionUser.fullName)));
+          final isQsSession = session?.matchesSignerName(qsSigner) ?? false;
           qsSignatureBytes.value = await sigService.getSignatureBytesForUser(
             userId: isQsSession ? sessionUserId : null,
             branchId: branchId.value,
@@ -320,10 +315,7 @@ class HygieneReportDisplayController extends GetxController {
                 : null);
 
         if (qmSigner != null && qmSigner.isNotEmpty) {
-          final isQmSession = sessionUserId != null &&
-              (qmSigner == session?.formattedSignerName ||
-                  qmSigner == session?.currentUserName.value ||
-                  (sessionUser != null && sessionUser.fullName.isNotEmpty && qmSigner.contains(sessionUser.fullName)));
+          final isQmSession = session?.matchesSignerName(qmSigner) ?? false;
           qmSignatureBytes.value = await sigService.getSignatureBytesForUser(
             userId: isQmSession ? sessionUserId : null,
             branchId: branchId.value,
@@ -339,10 +331,7 @@ class HygieneReportDisplayController extends GetxController {
                 ? gmDecisionBy.value
                 : null);
         if (gmApprover != null && gmApprover.isNotEmpty) {
-          final isGmSession = sessionUserId != null &&
-              (gmApprover == session?.formattedSignerName ||
-                  gmApprover == session?.currentUserName.value ||
-                  (sessionUser != null && sessionUser.fullName.isNotEmpty && gmApprover.contains(sessionUser.fullName)));
+          final isGmSession = session?.matchesSignerName(gmApprover) ?? false;
           gmSignatureBytes.value = await sigService.getSignatureBytesForUser(
             userId: isGmSession ? sessionUserId : null,
             branchId: branchId.value,
@@ -1206,6 +1195,7 @@ class HygieneReportDisplayController extends GetxController {
       reportTime: reportTime,
       supervisorName: supervisorName,
       branchName: branchName,
+      branchId: branchId.value,
       shiftName: shiftName.value,
       approvalStatus: approvalStatus.value,
       qsApprovedBy: qsApprovedBy.value,

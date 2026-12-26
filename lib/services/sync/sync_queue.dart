@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'package:get/get.dart';
 import 'package:sqflite/sqflite.dart';
 import '../database_helper.dart';
+import '../user_session_service.dart';
 
 /// طابور المزامنة المحلي (Outbox Pattern)
 ///
@@ -32,6 +34,24 @@ class SyncQueue {
     return null;
   }
 
+  Future<void> _ensureOwnerColumn(DatabaseExecutor db) async {
+    try {
+      await db.execute('ALTER TABLE $table ADD COLUMN owner_user_id INTEGER');
+    } catch (_) {
+      // العمود موجود مسبقاً
+    }
+  }
+
+  int? _currentOwnerUserId() {
+    try {
+      if (Get.isRegistered<UserSessionService>()) {
+        final id = UserSessionService.to.currentUser.value?.id;
+        return (id != null && id > 0) ? id : null;
+      }
+    } catch (_) {}
+    return null;
+  }
+
   /// إضافة عملية كتابة فاشلة إلى الطابور لتُعاد لاحقاً مع منع التكرار (Deduplication).
   Future<int> enqueue({
     required String method,
@@ -39,10 +59,13 @@ class SyncQueue {
     dynamic body,
     String? entityType,
     int? entityId,
+    int? ownerUserId,
   }) async {
     final now = DateTime.now().toIso8601String();
     final db = await _db;
     await _ensureSyncedUuidsTable(db);
+    await _ensureOwnerColumn(db);
+    final effectiveOwnerId = ownerUserId ?? _currentOwnerUserId();
     final clientUuid = _extractClientUuid(body);
 
     // إذا تم تأكيد مزامنة هذا الـ client_uuid مسبقاً فلا يُعاد إدراجه أبداً
@@ -60,12 +83,43 @@ class SyncQueue {
 
     final bodyJson = body != null ? jsonEncode(body) : null;
 
-    // فحص ما إذا كانت هناك عملية مطابقة في الطابور بحالة معلّقة أو قيد المعالجة
-    // لمنع تدبيل الطلبات في حال الضغط المتكرر أثناء انقطاع الشبكة
+    // إذا كانت العملية خاصة بتوقيع مستخدم، فإن أي عملية pending سابقة لنفس المستخدم
+    // (سواء كانت POST أو DELETE) تصبح ملغاة أمام العملية الأحدث منعاً لتضارب الترتيب
+    // مثل مسح توقيع جديد بحذف قديم متأخر عند إعادة المحاولة.
+    if (entityType == 'user_signature' && entityId != null) {
+      return await db.transaction((txn) async {
+        await txn.delete(
+          table,
+          where:
+              "entity_type = ? AND entity_id = ? AND status IN ('pending', 'failed')",
+          whereArgs: [entityType, entityId],
+        );
+        return await txn.insert(table, {
+          'method': method.toUpperCase(),
+          'endpoint': endpoint,
+          'body_json': bodyJson,
+          'entity_type': entityType,
+          'entity_id': entityId,
+          'owner_user_id': effectiveOwnerId,
+          'status': 'pending',
+          'attempts': 0,
+          'last_error': null,
+          'created_at': now,
+          'next_retry_at': now,
+        });
+      });
+    }
+
+    // ندمج مع الصفوف في حالة 'pending' فقط (ولا نعدّل صفوف 'processing' قيد الإرسال
+    // لمنع فقدان التعديلات الأحدث عند اكتمال الطلب الأقدم وحذفه).
     final existing = await db.query(
       table,
-      where: "method = ? AND endpoint = ? AND status IN ('pending', 'processing')",
-      whereArgs: [method.toUpperCase(), endpoint],
+      where: effectiveOwnerId != null
+          ? "method = ? AND endpoint = ? AND status = 'pending' AND owner_user_id = ?"
+          : "method = ? AND endpoint = ? AND status = 'pending' AND owner_user_id IS NULL",
+      whereArgs: effectiveOwnerId != null
+          ? [method.toUpperCase(), endpoint, effectiveOwnerId]
+          : [method.toUpperCase(), endpoint],
     );
 
     for (final row in existing) {
@@ -110,6 +164,7 @@ class SyncQueue {
       'body_json': bodyJson,
       'entity_type': entityType,
       'entity_id': entityId,
+      'owner_user_id': effectiveOwnerId,
       'status': 'pending',
       'attempts': 0,
       'last_error': null,
@@ -119,16 +174,24 @@ class SyncQueue {
   }
 
   /// حجز وجلب العمليات المعلّقة الجاهزة للإرسال مع تعليمها فوراً كـ 'processing'
-  /// داخل Transaction لمنع حدوث Race Condition وتكرار الإرسال المتزامن.
-  Future<List<Map<String, dynamic>>> claimPending({int limit = 20}) async {
+  /// ومقيّدة بالمستخدم الحالي لمنع إرسال عمليات مستخدم سابق بتوكن مستخدم آخر.
+  Future<List<Map<String, dynamic>>> claimPending({
+    int limit = 20,
+    int? ownerUserId,
+  }) async {
     final db = await _db;
+    await _ensureOwnerColumn(db);
     final now = DateTime.now().toIso8601String();
+    final effectiveOwnerId = ownerUserId ?? _currentOwnerUserId();
+    if (effectiveOwnerId == null) {
+      return [];
+    }
 
     return await db.transaction((txn) async {
       final rows = await txn.query(
         table,
-        where: "status = 'pending' AND next_retry_at <= ?",
-        whereArgs: [now],
+        where: "status = 'pending' AND next_retry_at <= ? AND owner_user_id = ?",
+        whereArgs: [now, effectiveOwnerId],
         orderBy: 'created_at ASC',
         limit: limit,
       );
@@ -240,15 +303,17 @@ class SyncQueue {
       return;
     }
 
-    // انقطاع الاتصال الصريح (SocketException) قبل وصول الطلب للسيرفر: آمن لإعادة المحاولة.
+    // انقطاع الاتصال الصريح (SocketException) قبل وصول الطلب للسيرفر: آمن لإعادة المحاولة مع Backoff أسي فعلي.
     if (isNetworkError && !isTimeout) {
-      final backoffStep = (currentAttempts < 8) ? currentAttempts : 8;
+      final nextAttempts = currentAttempts + 1;
+      final backoffStep = (nextAttempts < 8) ? nextAttempts : 8;
       final delaySeconds = (1 << backoffStep).clamp(2, 300);
       final nextRetry = DateTime.now().add(Duration(seconds: delaySeconds)).toIso8601String();
       await db.update(
         table,
         {
           'status': 'pending',
+          'attempts': nextAttempts,
           'last_error': error,
           'next_retry_at': nextRetry,
         },
@@ -287,6 +352,17 @@ class SyncQueue {
     );
   }
 
+  /// حذف أي عمليات معلّقة أو فاشلة سابقة لكيان معين بعد نجاح عملية أحدث مباشرة مع السيرفر.
+  Future<int> clearPendingForEntity(String entityType, int entityId) async {
+    final db = await _db;
+    return await db.delete(
+      table,
+      where:
+          "entity_type = ? AND entity_id = ? AND status IN ('pending', 'failed')",
+      whereArgs: [entityType, entityId],
+    );
+  }
+
   /// تنظيف السجلات الفاشلة القديمة (أقدم من 30 يوماً) لمنع تضخّم الجدول.
   Future<void> purgeOldEntries() async {
     // تم إيقاف الحذف التلقائي للسجلات الفاشلة حفاظاً على بيانات المستخدم
@@ -312,9 +388,10 @@ class SyncQueue {
         [newServerId, entityType, oldLocalId],
       );
 
+      // تقييد تحديث المسارات بنوع الكيان نفسه منعاً لإفساد مسارات كيانات أخرى تتشابه في المعرّف السالب
       final rows = await txn.rawQuery(
-        'SELECT id, endpoint FROM $table WHERE endpoint LIKE ? OR endpoint LIKE ?',
-        ['%$oldPathSegment%', '%$oldEndSegment'],
+        'SELECT id, endpoint FROM $table WHERE entity_type = ? AND (endpoint LIKE ? OR endpoint LIKE ?)',
+        [entityType, '%$oldPathSegment%', '%$oldEndSegment'],
       );
       for (final r in rows) {
         final rowId = r['id'] as int;

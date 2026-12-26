@@ -98,13 +98,17 @@ class _LoginViewState extends State<LoginView> with TickerProviderStateMixin {
     final bool loggedInBefore = prefs.getBool('hasLoggedInBefore') ?? false;
     final bool biometricEnabled =
         prefs.getBool('biometric_login_enabled') ?? false;
+    final String? savedSession = prefs.getString('active_user_json');
+    final bool hasSavedSession = savedSession != null && savedSession.isNotEmpty;
 
+    if (!mounted) return;
     setState(() {
-      _hasLoggedInBefore = loggedInBefore && biometricEnabled;
+      _hasLoggedInBefore = loggedInBefore && biometricEnabled && hasSavedSession;
     });
 
     if (_hasLoggedInBefore) {
       await Future.delayed(const Duration(milliseconds: 2000));
+      if (!mounted) return;
       _authenticateWithBiometrics();
     }
   }
@@ -129,14 +133,25 @@ class _LoginViewState extends State<LoginView> with TickerProviderStateMixin {
           localizedReason: 'يرجى مسح البصمة لتسجيل الدخول السريع',
           options: const AuthenticationOptions(
             stickyAuth: true,
-            biometricOnly: false,
+            biometricOnly: true,
           ),
         );
 
         if (didAuthenticate) {
           await UserSessionService.to.restoreSession();
-          Get.offAllNamed(AppRoutes.home);
-          _notifyPendingApprovals();
+          if (UserSessionService.to.isLoggedIn.value &&
+              UserSessionService.to.currentUser.value != null) {
+            Get.offAllNamed(AppRoutes.home);
+            _notifyPendingApprovals();
+          } else {
+            if (mounted) {
+              setState(() => _hasLoggedInBefore = false);
+              AppToast.warning(
+                'انتهت الجلسة المحفوظة، يرجى تسجيل الدخول باسم المستخدم وكلمة المرور',
+                title: 'تسجيل الدخول مطلوب',
+              );
+            }
+          }
         }
       }
     } catch (e) {
@@ -320,11 +335,8 @@ class _LoginViewState extends State<LoginView> with TickerProviderStateMixin {
                                         testResult = null;
                                       });
                                       try {
-                                        await ApiClient.to.setBaseUrl(
+                                        final res = await ApiClient.to.testConnection(
                                           serverController.text.trim(),
-                                        );
-                                        final res = await ApiClient.to.get(
-                                          '/MasterData/branches',
                                         );
                                         setDialogState(() {
                                           testing = false;
@@ -371,19 +383,26 @@ class _LoginViewState extends State<LoginView> with TickerProviderStateMixin {
                         backgroundColor: AppColors.primary,
                       ),
                       onPressed: () async {
-                        await ApiClient.to.setBaseUrl(
-                          serverController.text.trim(),
-                        );
-                        if (ctx.mounted) {
-                          Navigator.pop(ctx);
+                        try {
+                          await ApiClient.to.setBaseUrl(
+                            serverController.text.trim(),
+                          );
+                          if (ctx.mounted) {
+                            Navigator.pop(ctx);
+                          }
+                          Get.snackbar(
+                            'نجاح',
+                            'تم حفظ رابط السيرفر بنجاح',
+                            backgroundColor: AppColors.primary,
+                            colorText: Colors.white,
+                            snackPosition: SnackPosition.TOP,
+                          );
+                        } catch (_) {
+                          setDialogState(() {
+                            testSuccess = false;
+                            testResult = 'صيغة الرابط غير صالحة. يجب أن يبدأ بـ http:// أو https://';
+                          });
                         }
-                        Get.snackbar(
-                          'نجاح',
-                          'تم حفظ رابط السيرفر بنجاح',
-                          backgroundColor: AppColors.primary,
-                          colorText: Colors.white,
-                          snackPosition: SnackPosition.TOP,
-                        );
                       },
                       child: const Text(
                         'حفظ الإعدادات',
