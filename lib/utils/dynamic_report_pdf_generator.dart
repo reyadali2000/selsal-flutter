@@ -913,11 +913,19 @@ static pw.Widget _buildHeader(pw.MemoryImage? logoImage, pw.Font ttf, pw.Font tt
         continue;
       }
 
-      final boxFieldTypes = ['note', 'instructions'];
-      final standardFields = secFields
-          .where((f) => f.fieldType != 'table' && !boxFieldTypes.contains(f.fieldType))
-          .toList();
-      final boxFields = secFields.where((f) => boxFieldTypes.contains(f.fieldType)).toList();
+      final sortedFields = List<DynamicReportField>.from(secFields);
+      sortedFields.sort((a, b) {
+        final cmp = a.sortOrder.compareTo(b.sortOrder);
+        if (cmp != 0) return cmp;
+        return (a.id ?? 0).compareTo(b.id ?? 0);
+      });
+      final tableIdx = sortedFields.indexWhere((f) => f.fieldType == 'table');
+      final beforeTableFields = tableIdx > 0
+          ? sortedFields.sublist(0, tableIdx)
+          : <DynamicReportField>[];
+      final afterTableFields = (tableIdx >= 0 && tableIdx < sortedFields.length - 1)
+          ? sortedFields.sublist(tableIdx + 1)
+          : <DynamicReportField>[];
 
       final int totalChunks = (rows.length / maxRowsPerPage).ceil();
       for (int chunkIdx = 0; chunkIdx < totalChunks; chunkIdx++) {
@@ -935,9 +943,9 @@ static pw.Widget _buildHeader(pw.MemoryImage? logoImage, pw.Font ttf, pw.Font tt
         final chunkTableField = tf.copyWith(id: chunkFieldId);
 
         final List<DynamicReportField> chunkFields = [
-          if (chunkIdx == 0) ...standardFields,
+          if (chunkIdx == 0) ...beforeTableFields,
           chunkTableField,
-          if (chunkIdx == totalChunks - 1) ...boxFields,
+          if (chunkIdx == totalChunks - 1) ...afterTableFields,
         ];
 
         result.add(
@@ -1146,17 +1154,67 @@ static pw.Widget _buildHeader(pw.MemoryImage? logoImage, pw.Font ttf, pw.Font tt
       return sectionWidgets;
     }
 
-    // فصل الحقول: قياسية (صفوف) / صناديق (ملاحظة وتعليمات) / جداول
+    // ترتيب الحقول حسب sortOrder الفعلي مع تجميع الحقول القياسية المتتالية فقط في جدول واحد
     final boxFieldTypes = ['note', 'instructions'];
-    final standardFields = section.fields!
-        .where((f) => f.fieldType != 'table' && !boxFieldTypes.contains(f.fieldType))
-        .toList();
-    final boxFields = section.fields!.where((f) => boxFieldTypes.contains(f.fieldType)).toList();
-    final tableFields = section.fields!.where((f) => f.fieldType == 'table').toList();
+    final orderedFields = List<DynamicReportField>.from(section.fields!);
+    orderedFields.sort((a, b) {
+      final cmp = a.sortOrder.compareTo(b.sortOrder);
+      if (cmp != 0) return cmp;
+      return (a.id ?? 0).compareTo(b.id ?? 0);
+    });
 
-    if (standardFields.isNotEmpty) {
-      List<pw.TableRow> rows = [];
-      for (var field in standardFields) {
+    final int tableCount = orderedFields.where((f) => f.fieldType == 'table').length;
+    final int standardCount = orderedFields
+        .where((f) => f.fieldType != 'table' && !boxFieldTypes.contains(f.fieldType))
+        .length;
+    final bool hasSingleTableOnly = tableCount == 1 && standardCount == 0;
+
+    List<pw.TableRow> pendingStandardRows = [];
+    bool hadNonStandardBlockBefore = false;
+
+    void flushStandardRows() {
+      if (pendingStandardRows.isEmpty) return;
+      if (hadNonStandardBlockBefore) {
+        sectionWidgets.add(pw.SizedBox(height: isLandscape ? 3 : 6));
+      }
+      sectionWidgets.add(
+        pw.Table(
+          defaultVerticalAlignment: pw.TableCellVerticalAlignment.full,
+          border: pw.TableBorder.all(color: _tableBorder, width: 0.5),
+          columnWidths: {
+            0: const pw.FlexColumnWidth(3), // Left = Value
+            1: const pw.FlexColumnWidth(2), // Right = Label
+          },
+          children: List<pw.TableRow>.from(pendingStandardRows),
+        ),
+      );
+      pendingStandardRows.clear();
+      hadNonStandardBlockBefore = false;
+    }
+
+    for (var field in orderedFields) {
+      if (field.fieldType == 'table') {
+        flushStandardRows();
+        final rawJson = valueMap[field.id!] ?? '';
+        sectionWidgets.add(
+          _buildPdfTableField(
+            field,
+            rawJson,
+            ttf,
+            ttfBold,
+            isLandscape,
+            showTableLabel: !hasSingleTableOnly,
+            isCompact: isLandscape && tableCount > 1,
+          ),
+        );
+        hadNonStandardBlockBefore = true;
+      } else if (boxFieldTypes.contains(field.fieldType)) {
+        flushStandardRows();
+        sectionWidgets.add(
+          _buildPdfBoxField(field, valueMap[field.id!], ttf, ttfBold, isCompact: isLandscape),
+        );
+        hadNonStandardBlockBefore = true;
+      } else {
         String displayValue = valueMap[field.id!] ?? 'غير متوفر';
         final bool isCheckboxField = field.fieldType == 'checkbox';
         final bool isRatingField = field.fieldType == 'rating';
@@ -1198,7 +1256,7 @@ static pw.Widget _buildHeader(pw.MemoryImage? logoImage, pw.Font ttf, pw.Font tt
         final PdfColor? valBg = parseHexPdfColor(field.valueBgColor);
 
         // In RTL: child 0 is Left (value / التفاصيل), child 1 is Right (label / البند)
-        rows.add(
+        pendingStandardRows.add(
           pw.TableRow(
             children: [
               pw.Container(
@@ -1217,43 +1275,9 @@ static pw.Widget _buildHeader(pw.MemoryImage? logoImage, pw.Font ttf, pw.Font tt
           ),
         );
       }
-
-      sectionWidgets.add(
-        pw.Table(
-          defaultVerticalAlignment: pw.TableCellVerticalAlignment.full,
-          border: pw.TableBorder.all(color: _tableBorder, width: 0.5),
-          columnWidths: {
-            0: const pw.FlexColumnWidth(3), // Left = Value
-            1: const pw.FlexColumnWidth(2), // Right = Label
-          },
-          children: rows,
-        ),
-      );
     }
 
-    // Add table fields
-    final bool hasSingleTableOnly = tableFields.length == 1 && standardFields.isEmpty;
-    for (var tableField in tableFields) {
-      final rawJson = valueMap[tableField.id!] ?? '';
-      sectionWidgets.add(
-        _buildPdfTableField(
-          tableField,
-          rawJson,
-          ttf,
-          ttfBold,
-          isLandscape,
-          showTableLabel: !hasSingleTableOnly,
-          isCompact: isLandscape && tableFields.length > 1,
-        ),
-      );
-    }
-
-    // Add note & instructions boxes
-    for (var boxField in boxFields) {
-      sectionWidgets.add(
-        _buildPdfBoxField(boxField, valueMap[boxField.id!], ttf, ttfBold, isCompact: isLandscape),
-      );
-    }
+    flushStandardRows();
 
     return sectionWidgets;
   }
