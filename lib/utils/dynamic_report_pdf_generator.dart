@@ -526,8 +526,8 @@ class DynamicReportPdfGenerator {
 
     if (allSections.isEmpty) {
       pagedSections.add([]);
-    } else if (totalSectionsHeight + sigHeight <= budget.singlePageMax) {
-      // التقرير يتسع بالكامل في صفحة واحدة
+    } else if (totalSectionsHeight <= budget.singlePageMax) {
+      // التقرير يتسع بالكامل في صفحة واحدة (sigHeight مخصوم بالفعل داخل singlePageMax)
       pagedSections.add(allSections);
     } else {
       // التقرير يتطلب صفحتين أو أكثر: تقسيم ذكي ومتقن للأقسام يمنع العناوين المعلقة (Orphan Prevention)
@@ -993,18 +993,19 @@ static pw.Widget _buildHeader(pw.MemoryImage? logoImage, pw.Font ttf, pw.Font tt
     // 5. جدول الاعتمادات والتواقيع (في الصفحة الأخيرة فقط إن وُجد)
     final double sigHeight = hasApprovals ? (isLandscape ? 65.0 : 85.0) : 0.0;
 
-    // 6. هامش أمان وقائي (Safety Buffer) لمنع أي انقطاع ناجم عن تقريب الخطوط أو الفواصل الداخلية
-    final double safetyBufferP1 = isLandscape ? 15.0 : 35.0;
-    final double safetyBufferP2 = isLandscape ? 15.0 : 25.0;
+    // 6. هامش أمان وقائي (Safety Buffer) معتدل لمنع أي انقطاع دون إهدار مفرط للمساحة
+    final double safetyBufferP1 = isLandscape ? 15.0 : 18.0;
+    final double safetyBufferP2 = isLandscape ? 15.0 : 18.0;
 
     // حساب صافي المساحة للأقسام:
     final double rawP1Available = printableHeight - headerHeight - titleBoxHeight - recordInfoHeight - footerHeight - safetyBufferP1;
-    final double p1Max = rawP1Available * (isLandscape ? 0.94 : 0.82);
+    final double p1Max = rawP1Available * (isLandscape ? 0.94 : 0.93);
 
     final double rawP2Available = printableHeight - headerHeight - titleBoxHeight - footerHeight - safetyBufferP2;
-    final double p2PlusMax = rawP2Available * (isLandscape ? 0.95 : 0.88);
+    final double p2PlusMax = rawP2Available * (isLandscape ? 0.95 : 0.93);
 
-    final double singlePageMax = (rawP1Available - sigHeight) * (isLandscape ? 0.94 : 0.82);
+    // خصم sigHeight مرة واحدة فقط من ميزانية الصفحة الأولى (مصدر حقيقة واحد)
+    final double singlePageMax = p1Max - sigHeight;
 
     return (
       p1Max: p1Max,
@@ -1090,22 +1091,36 @@ static pw.Widget _buildHeader(pw.MemoryImage? logoImage, pw.Font ttf, pw.Font tt
       // رأس الجدول
       h += (isLandscape ? 18.0 : 22.0);
 
-      // صفوف الجدول مع التفاف النصوص داخل الخلايا
+      // صفوف الجدول مع تقدير التفاف النصوص حسب العرض الفعلي لكل عمود (widthRatio)
+      final cols = tf.tableConfig?.columns ?? const <DynamicTableColumn>[];
+      final Map<String, double> colRatioByKey = {
+        for (final c in cols) c.key: c.widthRatio > 0 ? c.widthRatio : 1.0,
+      };
+      final double totalRatio = cols.isNotEmpty
+          ? cols.fold<double>(0.0, (sum, c) => sum + (c.widthRatio > 0 ? c.widthRatio : 1.0)) + 0.55
+          : 5.0;
+      final double approxTableWidth = isLandscape ? 780.0 : 535.0;
+      final double approxCharWidth = isLandscape ? 4.0 : 4.3;
+
       for (var r in rows) {
         int maxLinesInRow = 1;
         if (r is Map) {
-          for (var v in r.values) {
-            if (v != null) {
-              final s = v.toString();
-              if (s.contains('\n')) {
-                final l = s.split('\n').length;
-                if (l > maxLinesInRow) maxLinesInRow = l;
-              } else if (s.length > 70) {
-                if (3 > maxLinesInRow) maxLinesInRow = 3;
-              } else if (s.length > 35) {
-                if (2 > maxLinesInRow) maxLinesInRow = 2;
-              }
-            }
+          for (var entry in r.entries) {
+            final k = entry.key.toString();
+            if (k.startsWith('_')) continue;
+            final v = entry.value;
+            if (v == null) continue;
+            final s = v.toString().trim();
+            if (s.isEmpty || s.startsWith('data:image') || s.startsWith('__sig__')) continue;
+
+            final double ratio = colRatioByKey[k] ?? 1.0;
+            final double colWidth = (ratio / totalRatio) * approxTableWidth;
+            final int charsPerLine = math.max(12, ((colWidth - 6.0) / approxCharWidth).floor());
+
+            final int manualLines = s.split('\n').length;
+            final int wrappedLines = (s.length / charsPerLine).ceil();
+            final int cellLines = math.min(4, math.max(manualLines, wrappedLines));
+            if (cellLines > maxLinesInRow) maxLinesInRow = cellLines;
           }
         }
         final double baseRowH = isLandscape ? 12.5 : 14.0;
